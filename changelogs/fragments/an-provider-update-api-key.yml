@@ -1,0 +1,5 @@
+minor_changes:
+  - netbird_an_provider - new ``update_api_key`` option. With ``on_create`` the
+    ``api_key`` is sent only when the provider is created, so a task or config
+    that carries the key stays idempotent on rerun; the default ``always`` keeps
+    the current behaviour (https://github.com/netbirdio/ansible-netbird/issues/76).

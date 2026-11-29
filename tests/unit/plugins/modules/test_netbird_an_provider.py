@@ -85,6 +85,7 @@ def run_module(monkeypatch, params, existing_providers=None,
         'catalog_provider_id': None,
         'upstream_url': None,
         'api_key': None,
+        'update_api_key': 'always',
         'models': None,
         'extra_values': None,
         'identity_header_user_id': None,
@@ -244,6 +245,85 @@ class TestApiKey:
         assert not any(
             isinstance(c, tuple) and c[0] == 'update'
             for c in recorded['calls'])
+
+
+class TestUpdateApiKeyOnCreate:
+
+    BASE = {
+        'name': 'OpenAI Production',
+        'catalog_provider_id': 'openai_api',
+        'upstream_url': 'https://api.openai.com/v1',
+        'api_key': 'sk-config-key',
+        'update_api_key': 'on_create',
+        'models': [
+            {'id': 'gpt-4o', 'input_per_1k': 0.0025, 'output_per_1k': 0.01},
+        ],
+    }
+
+    @staticmethod
+    def _writes(recorded):
+        return [
+            c for c in recorded['calls']
+            if isinstance(c, tuple) and c[0] in ('create', 'update')]
+
+    def test_default_always_still_forces_update_with_key(self, monkeypatch):
+        params = dict(self.BASE)
+        del params['update_api_key']
+        module, recorded = run_module(
+            monkeypatch, params, existing_providers=[EXISTING_PROVIDER])
+        assert module.exit_kwargs['changed'] is True
+        writes = self._writes(recorded)
+        assert len(writes) == 1
+        assert writes[0][0] == 'update'
+        assert writes[0][2]['api_key'] == 'sk-config-key'
+
+    def test_on_create_existing_unchanged_is_noop(self, monkeypatch):
+        module, recorded = run_module(
+            monkeypatch, dict(self.BASE),
+            existing_providers=[EXISTING_PROVIDER])
+        assert module.exit_kwargs['changed'] is False
+        assert self._writes(recorded) == []
+
+    def test_on_create_existing_other_field_changed_omits_key(
+            self, monkeypatch):
+        params = dict(self.BASE, upstream_url='https://api.openai.com/v2')
+        module, recorded = run_module(
+            monkeypatch, params, existing_providers=[EXISTING_PROVIDER])
+        assert module.exit_kwargs['changed'] is True
+        writes = self._writes(recorded)
+        assert len(writes) == 1
+        assert writes[0][0] == 'update'
+        assert writes[0][2]['upstream_url'] == 'https://api.openai.com/v2'
+        assert 'api_key' not in writes[0][2]
+
+    def test_on_create_absent_provider_creates_with_key(self, monkeypatch):
+        module, recorded = run_module(monkeypatch, dict(self.BASE))
+        assert module.exit_kwargs['changed'] is True
+        writes = self._writes(recorded)
+        assert len(writes) == 1
+        assert writes[0][0] == 'create'
+        assert writes[0][1]['api_key'] == 'sk-config-key'
+
+    def test_on_create_check_mode_existing_unchanged(self, monkeypatch):
+        module, recorded = run_module(
+            monkeypatch, dict(self.BASE),
+            existing_providers=[EXISTING_PROVIDER], check_mode=True)
+        assert module.exit_kwargs['changed'] is False
+        assert self._writes(recorded) == []
+
+    def test_on_create_check_mode_existing_changed(self, monkeypatch):
+        params = dict(self.BASE, upstream_url='https://api.openai.com/v2')
+        module, recorded = run_module(
+            monkeypatch, params, existing_providers=[EXISTING_PROVIDER],
+            check_mode=True)
+        assert module.exit_kwargs['changed'] is True
+        assert self._writes(recorded) == []
+
+    def test_on_create_check_mode_absent_reports_change(self, monkeypatch):
+        module, recorded = run_module(
+            monkeypatch, dict(self.BASE), check_mode=True)
+        assert module.exit_kwargs['changed'] is True
+        assert self._writes(recorded) == []
 
 
 class TestDelete:

@@ -53,11 +53,26 @@ options:
   api_key:
     description:
       - Upstream API key. Sealed at rest and never returned by the API,
-        so changes cannot be detected. Providing it on an existing
-        provider always sends an update carrying the key and reports
-        C(changed) -- omit it after creation to keep runs idempotent.
+        so changes cannot be detected. With O(update_api_key=always)
+        providing it on an existing provider always sends an update
+        carrying the key and reports C(changed). Omit it after creation,
+        or set O(update_api_key=on_create), to keep runs idempotent.
       - Required on create, optional on update.
     type: str
+  update_api_key:
+    description:
+      - When O(api_key) is sent to an existing provider.
+      - V(always) sends an update carrying the key on every run, which
+        rotates the key and always reports C(changed).
+      - V(on_create) sends the key only when the provider is created. An
+        existing provider is compared on its other fields and left
+        unchanged when they match. When other fields differ, the update
+        is sent without the key, so the stored key is kept.
+      - Has no effect when O(api_key) is not given.
+    type: str
+    choices: ['always', 'on_create']
+    default: always
+    version_added: "1.6.0"
   models:
     description:
       - Operator-configured models with pricing information.
@@ -162,6 +177,17 @@ EXAMPLES = r'''
         cached_input_per_1k: 0.00375
         cache_read_per_1k: 0.0003
         cache_creation_per_1k: 0.00375
+    state: present
+
+- name: Keep the api_key in the task but send it only when creating
+  community.ansible_netbird.netbird_an_provider:
+    api_url: "https://netbird.example.com"
+    api_token: "{{ netbird_token }}"
+    name: "OpenAI Production"
+    catalog_provider_id: openai_api
+    upstream_url: "https://api.openai.com/v1"
+    api_key: "{{ openai_api_key }}"
+    update_api_key: on_create
     state: present
 
 - name: Delete a provider
@@ -314,6 +340,7 @@ def run_module():
         catalog_provider_id=dict(type='str'),
         upstream_url=dict(type='str'),
         api_key=dict(type='str', no_log=True),
+        update_api_key=dict(type='str', choices=['always', 'on_create'], default='always'),
         models=dict(
             type='list',
             elements='dict',
@@ -379,13 +406,18 @@ def run_module():
             module.fail_json(msg='name is required to create a provider')
 
         desired = build_body(module.params, current=existing)
+        send_key_on_update = module.params.get('update_api_key', 'always') != 'on_create'
+        if existing and not send_key_on_update:
+            # The stored key is kept when an update omits api_key.
+            desired.pop('api_key', None)
 
         if existing:
             # api_key is sealed by the API and never returned, so the
             # comparator cannot see it: a provided key must force the
-            # update or rotation silently no-ops.
+            # update or rotation silently no-ops. update_api_key=on_create
+            # opts out: the key is then never sent for an existing provider.
             if (provider_needs_update(existing, desired)
-                    or module.params.get('api_key')):
+                    or (send_key_on_update and module.params.get('api_key'))):
                 if not module.check_mode:
                     updated, _unused = api.update_an_provider(
                         existing['id'], desired,
