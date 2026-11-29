@@ -96,6 +96,14 @@ options:
     type: list
     elements: str
     version_added: "1.3.0"
+  skip_auto_apply:
+    description:
+      - Whether clients skip applying this exit node route (V(0.0.0.0/0)) automatically.
+      - When V(true), the route is offered to clients but each client must select it.
+      - Omitting the option leaves whatever the route already has untouched. A new
+        route created without it gets the server default, V(false).
+    type: bool
+    version_added: "1.6.0"
 extends_documentation_fragment:
   - community.ansible_netbird.netbird
 attributes:
@@ -196,6 +204,9 @@ route:
     access_control_groups:
       description: List of group IDs allowed to reach the routed network.
       type: list
+    skip_auto_apply:
+      description: Whether clients skip applying this exit node route automatically.
+      type: bool
 '''
 
 from ansible.module_utils.basic import AnsibleModule
@@ -218,7 +229,7 @@ def find_route_by_network_id(api, network_id):
 
 def route_needs_update(current, params):
     """Check if route needs to be updated."""
-    check_fields = ['network', 'metric', 'masquerade', 'enabled', 'keep_route']
+    check_fields = ['network', 'metric', 'masquerade', 'enabled', 'keep_route', 'skip_auto_apply']
     for field in check_fields:
         if params.get(field) is not None and current.get(field) != params[field]:
             return True
@@ -284,7 +295,8 @@ def run_module():
         groups=dict(type='list', elements='str', default=[]),
         keep_route=dict(type='bool', default=False),
         domains=dict(type='list', elements='str'),
-        access_control_groups=dict(type='list', elements='str')
+        access_control_groups=dict(type='list', elements='str'),
+        skip_auto_apply=dict(type='bool')
     )
 
     module = AnsibleModule(
@@ -346,6 +358,13 @@ def run_module():
                 effective_acl_groups = extract_ids(
                     existing_route.get('access_control_groups') or [])
 
+            # The API stores false for skip_auto_apply when the PUT leaves it
+            # out, so an update that does not state it carries the current
+            # value. A route that does not report the field gets none sent.
+            effective_skip_auto_apply = module.params['skip_auto_apply']
+            if effective_skip_auto_apply is None:
+                effective_skip_auto_apply = existing_route.get('skip_auto_apply')
+
             # Check if update is needed
             update_params = {
                 'network': module.params['network'],
@@ -359,6 +378,7 @@ def run_module():
                 'keep_route': module.params['keep_route'],
                 'domains': module.params['domains'],
                 'access_control_groups': effective_acl_groups,
+                'skip_auto_apply': effective_skip_auto_apply,
             }
 
             if route_needs_update(existing_route, update_params):
@@ -376,7 +396,8 @@ def run_module():
                         groups=module.params['groups'],
                         keep_route=module.params['keep_route'],
                         domains=module.params['domains'],
-                        access_control_groups=effective_acl_groups
+                        access_control_groups=effective_acl_groups,
+                        skip_auto_apply=effective_skip_auto_apply
                     )
                     result['route'] = route
                 else:
@@ -406,7 +427,8 @@ def run_module():
                     groups=module.params['groups'],
                     keep_route=module.params['keep_route'],
                     domains=module.params['domains'],
-                    access_control_groups=module.params['access_control_groups']
+                    access_control_groups=module.params['access_control_groups'],
+                    skip_auto_apply=module.params['skip_auto_apply']
                 )
                 result['route'] = route
             result['changed'] = True

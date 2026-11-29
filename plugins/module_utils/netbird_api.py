@@ -727,7 +727,7 @@ class NetBirdAPI:
 
     def create_route(self, network_id, network, description='', peer_id=None, peer_groups=None,
                      metric=9999, masquerade=True, enabled=True, groups=None, keep_route=False,
-                     domains=None, access_control_groups=None):
+                     domains=None, access_control_groups=None, skip_auto_apply=None):
         """Create a new route."""
         data = {
             'network_id': network_id,
@@ -747,12 +747,14 @@ class NetBirdAPI:
             data['domains'] = domains
         if access_control_groups is not None:
             data['access_control_groups'] = access_control_groups
+        if skip_auto_apply is not None:
+            data['skip_auto_apply'] = skip_auto_apply
         return self.post('/api/routes', data=data)
 
     def update_route(self, route_id, network_id=None, network=None, description=None,
                      peer_id=None, peer_groups=None, metric=None, masquerade=None,
                      enabled=None, groups=None, keep_route=None, domains=None,
-                     access_control_groups=None):
+                     access_control_groups=None, skip_auto_apply=None):
         """Update a route."""
         data = {}
         if network_id is not None:
@@ -779,6 +781,8 @@ class NetBirdAPI:
             data['domains'] = domains
         if access_control_groups is not None:
             data['access_control_groups'] = access_control_groups
+        if skip_auto_apply is not None:
+            data['skip_auto_apply'] = skip_auto_apply
         return self.put(f'/api/routes/{_q(route_id)}', data=data)
 
     def delete_route(self, route_id):

@@ -1,0 +1,9 @@
+minor_changes:
+  - netbird_route - add the ``skip_auto_apply`` option, which sets whether
+    clients apply an exit node route automatically.
+bugfixes:
+  - netbird_route - updating a route reset its ``skip_auto_apply`` to
+    ``false``, because the module never sent the field and the API stores
+    ``false`` when an update leaves it out. An update that does not state
+    ``skip_auto_apply`` now keeps the route's current value
+    (https://github.com/netbirdio/ansible-netbird/issues/88).
