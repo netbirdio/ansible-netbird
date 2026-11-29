@@ -1,0 +1,6 @@
+minor_changes:
+  - netbird_policy - add the ``authorized_groups`` rule option, which sets the local users each user group may log in as on a ``netbird-ssh`` rule
+    (https://github.com/netbirdio/ansible-netbird/issues/87).
+bugfixes:
+  - netbird_policy - updating a policy no longer clears ``authorized_groups`` on its ``netbird-ssh`` rules. A rule that does not state it keeps the value
+    of the existing rule with the same name (https://github.com/netbirdio/ansible-netbird/issues/87).

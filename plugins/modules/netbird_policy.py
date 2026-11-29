@@ -147,6 +147,18 @@ options:
           - Action to take (accept, drop).
         type: str
         default: accept
+      authorized_groups:
+        description:
+          - Local users that members of each user group may log in as over NetBird SSH.
+          - A map of user group ID to a list of local user names. Used with O(rules[].protocol=netbird-ssh).
+          - The API requires an entry for each source group when this map is not empty.
+          - When omitted, the value the rule already has is kept. Rules are matched to existing rules by name.
+          - When a source group is added to a rule that has this map, state it again with an entry for the new group,
+            or the API rejects the update. Entries for groups that are no longer sources are accepted.
+          - Set to an empty map to remove it.
+          - The order of the user names is not significant.
+        type: dict
+        version_added: "1.6.0"
 extends_documentation_fragment:
   - community.ansible_netbird.netbird
 attributes:
@@ -176,6 +188,25 @@ EXAMPLES = r'''
           - "production-group-id"
         bidirectional: false
         protocol: "all"
+        action: "accept"
+    state: present
+
+- name: Allow admins to log in as root over NetBird SSH
+  community.ansible_netbird.netbird_policy:
+    api_url: "https://netbird.example.com"
+    api_token: "{{ netbird_token }}"
+    name: "SSH to servers"
+    rules:
+      - name: "admins-ssh"
+        sources:
+          - "admins-group-id"
+        destinations:
+          - "servers-group-id"
+        bidirectional: false
+        protocol: "netbird-ssh"
+        authorized_groups:
+          admins-group-id:
+            - root
         action: "accept"
     state: present
 
@@ -279,6 +310,8 @@ def build_rule_data(rule):
         rule_data['sourceResource'] = rule['source_resource']
     if rule.get('action') is not None:
         rule_data['action'] = rule['action']
+    if rule.get('authorized_groups') is not None:
+        rule_data['authorized_groups'] = rule['authorized_groups']
     return rule_data
 
 
@@ -287,6 +320,46 @@ def build_rules_data(rules):
     if rules is None:
         return None
     return [build_rule_data(rule) for rule in rules]
+
+
+def carry_over_authorized_groups(desired_rules, current_rules):
+    """Keep ``authorized_groups`` on netbird-ssh rules that do not state it.
+
+    The API replaces a policy's rules on PUT, so a rule sent without
+    ``authorized_groups`` loses it. Each desired rule is paired with the
+    existing rule of the same name (the n-th rule of a name with the n-th
+    existing rule of that name) and takes its value when it states none.
+    A rule without a name pairs with an existing unnamed rule.
+    """
+    if not desired_rules:
+        return desired_rules
+    by_name = {}
+    for rule in current_rules or []:
+        by_name.setdefault(rule.get('name') or '', []).append(rule)
+    for rule in desired_rules:
+        candidates = by_name.get(rule.get('name') or '')
+        if not candidates:
+            continue
+        current = candidates.pop(0)
+        if 'authorized_groups' in rule or rule.get('protocol') != 'netbird-ssh':
+            continue
+        if current.get('authorized_groups'):
+            rule['authorized_groups'] = current['authorized_groups']
+    return desired_rules
+
+
+def _normalize_authorized_groups(rule):
+    """Normalize ``authorized_groups`` into a sorted, comparable form.
+
+    The API keeps the map only on netbird-ssh rules and treats each user
+    list as a set, so it is compared only there and without regard to order.
+    """
+    if rule.get('protocol', 'all') != 'netbird-ssh':
+        return None
+    return sorted(
+        (group_id, sorted(users or []))
+        for group_id, users in (rule.get('authorized_groups') or {}).items()
+    )
 
 
 def _normalize_port_ranges(rule):
@@ -340,6 +413,7 @@ def normalize_rule(rule):
         'source_resource': _normalize_resource_ref(rule, 'source_resource', 'sourceResource'),
         'destination_resource': _normalize_resource_ref(rule, 'destination_resource', 'destinationResource'),
         'action': rule.get('action', 'accept'),
+        'authorized_groups': _normalize_authorized_groups(rule),
     }
 
 
@@ -409,7 +483,8 @@ def run_module():
                 id=dict(type='str', required=True),
                 type=dict(type='str', required=True)
             )),
-            action=dict(type='str', default='accept')
+            action=dict(type='str', default='accept'),
+            authorized_groups=dict(type='dict')
         ))
     )
 
@@ -464,6 +539,8 @@ def run_module():
 
         # state == 'present'
         if existing_policy:
+            rules = carry_over_authorized_groups(rules, existing_policy.get('rules'))
+
             # Check if update is needed
             update_params = {
                 'name': name,
