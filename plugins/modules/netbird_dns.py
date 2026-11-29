@@ -241,21 +241,25 @@ def normalize_nameserver(ns):
     }
 
 
+def sorted_nameservers(nameservers):
+    """Normalize nameservers and put them in an order that ignores listing order.
+
+    Sorted on every field, as text: two nameservers may share an ip and differ
+    by port, and sorting on ip alone would leave those in the order given.
+    """
+    return sorted(
+        [normalize_nameserver(ns) for ns in nameservers],
+        key=lambda ns: (str(ns['ip']), str(ns['ns_type']), str(ns['port']))
+    )
+
+
 def nameservers_need_update(current_ns, desired_ns):
     """Check if nameservers need to be updated."""
     current_ns = current_ns or []
     desired_ns = desired_ns or []
     if len(current_ns) != len(desired_ns):
         return True
-    current_sorted = sorted(
-        [normalize_nameserver(ns) for ns in current_ns],
-        key=lambda x: x['ip']
-    )
-    desired_sorted = sorted(
-        [normalize_nameserver(ns) for ns in desired_ns],
-        key=lambda x: x['ip']
-    )
-    return current_sorted != desired_sorted
+    return sorted_nameservers(current_ns) != sorted_nameservers(desired_ns)
 
 
 def nsgroup_needs_update(current, params):
