@@ -11,8 +11,8 @@ import json
 import ssl
 from ansible.module_utils.urls import open_url
 from ansible.module_utils.basic import env_fallback
-from ansible.module_utils.six.moves.urllib.error import HTTPError, URLError
-from ansible.module_utils.six.moves.urllib.parse import urlencode, quote
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode, quote
 
 
 def extract_ids(items):

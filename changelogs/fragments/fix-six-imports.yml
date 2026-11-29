@@ -1,0 +1,6 @@
+bugfixes:
+  - netbird_api - import ``urllib`` names from the Python standard library
+    instead of ``ansible.module_utils.six``, which ansible-core deprecates and
+    removes in 2.24. Every module loads this client, so all of them would have
+    failed to import there
+    (https://github.com/netbirdio/ansible-netbird/issues/73).
