@@ -41,9 +41,10 @@ options:
   role:
     description:
       - User's NetBird account role.
+      - When creating a user and this is not specified, the user is created with the C(user) role.
+      - When updating an existing user and this is not specified, the current role is preserved.
     type: str
     choices: ['admin', 'user', 'owner', 'network_admin', 'auditor']
-    default: user
   auto_groups:
     description:
       - List of group IDs to auto-assign to peers registered by this user.
@@ -58,6 +59,7 @@ options:
   is_blocked:
     description:
       - If set to true, the user is blocked and cannot use the system.
+      - When updating an existing user and this is not specified, the current blocked state is preserved.
     type: bool
   action:
     description:
@@ -210,7 +212,7 @@ def run_module():
         user_id=dict(type='str'),
         email=dict(type='str'),
         name=dict(type='str'),
-        role=dict(type='str', choices=['admin', 'user', 'owner', 'network_admin', 'auditor'], default='user'),
+        role=dict(type='str', choices=['admin', 'user', 'owner', 'network_admin', 'auditor']),
         auto_groups=dict(type='list', elements='str'),
         is_service_user=dict(type='bool', default=False),
         is_blocked=dict(type='bool'),
@@ -295,22 +297,26 @@ def run_module():
         # state == 'present'
         if existing_user:
             # Use existing values as fallback for fields the user didn't specify
+            # The user PUT replaces role, auto_groups and is_blocked, so each
+            # one left out of the task is carried over from the current user.
+            effective_role = role if role is not None else existing_user.get('role')
             effective_auto_groups = auto_groups if auto_groups is not None else existing_user.get('auto_groups', [])
+            effective_is_blocked = is_blocked if is_blocked is not None else existing_user.get('is_blocked', False)
 
             # Check if update is needed
             desired = {
-                'role': role,
+                'role': effective_role,
                 'auto_groups': effective_auto_groups,
-                'is_blocked': is_blocked
+                'is_blocked': effective_is_blocked
             }
 
             if user_needs_update(existing_user, desired):
                 if not module.check_mode:
                     user, _unused = api.update_user(
                         existing_user['id'],
-                        role=role,
+                        role=effective_role,
                         auto_groups=effective_auto_groups,
-                        is_blocked=is_blocked
+                        is_blocked=effective_is_blocked
                     )
                     result['user'] = user
                 else:
@@ -327,7 +333,7 @@ def run_module():
                 user, _unused = api.create_user(
                     email=email,
                     name=name,
-                    role=role,
+                    role=role or 'user',
                     auto_groups=auto_groups or [],
                     is_service_user=is_service_user
                 )
