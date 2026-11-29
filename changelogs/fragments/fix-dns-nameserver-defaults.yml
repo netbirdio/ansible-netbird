@@ -1,0 +1,7 @@
+bugfixes:
+  - netbird_dns - a nameserver's documented defaults for ``ns_type`` (``udp``)
+    and ``port`` (``53``) are now applied. A nameserver given with only ``ip``
+    was sent without them and the API rejected it
+    (https://github.com/netbirdio/ansible-netbird/issues/74).
+  - netbird_dns - ``ns_type`` now accepts only ``udp``, the one value the API
+    supports, so another value fails before any request instead of with a 422.
