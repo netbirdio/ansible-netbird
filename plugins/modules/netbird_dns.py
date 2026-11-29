@@ -49,7 +49,6 @@ options:
   nameservers:
     description:
       - List of nameserver objects.
-      - Each nameserver should have 'ip', 'ns_type' (udp/tcp), and 'port'.
     type: list
     elements: dict
     suboptions:
@@ -60,8 +59,9 @@ options:
         required: true
       ns_type:
         description:
-          - Protocol type (udp or tcp).
+          - Protocol type. The NetBird API accepts only C(udp).
         type: str
+        choices: ['udp']
         default: udp
       port:
         description:
@@ -308,7 +308,15 @@ def run_module():
         nsgroup_id=dict(type='str'),
         name=dict(type='str'),
         description=dict(type='str', default=''),
-        nameservers=dict(type='list', elements='dict'),
+        nameservers=dict(
+            type='list',
+            elements='dict',
+            options=dict(
+                ip=dict(type='str', required=True),
+                ns_type=dict(type='str', choices=['udp'], default='udp'),
+                port=dict(type='int', default=53),
+            ),
+        ),
         groups=dict(type='list', elements='str', default=[]),
         domains=dict(type='list', elements='str', default=[]),
         enabled=dict(type='bool', default=True),
