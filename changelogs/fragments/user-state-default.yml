@@ -1,0 +1,8 @@
+minor_changes:
+  - netbird_user - ``state`` now defaults to ``present``, so a task that gives
+    neither ``state`` nor ``action`` no longer fails
+    (https://github.com/netbirdio/ansible-netbird/issues/75).
+  - netbird_user - ``state=absent`` with ``is_service_user=true`` now removes a
+    service user by ``name`` when no ``user_id`` is given. It fails when more
+    than one service user has the name and reports no change when none does
+    (https://github.com/netbirdio/ansible-netbird/issues/75).
