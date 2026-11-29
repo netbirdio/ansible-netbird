@@ -216,6 +216,36 @@ def _compare_network(current, desired, peer_ids, peer_id_name):
     return diffs
 
 
+def _nameserver_key(nameserver):
+    """Identify a nameserver the way ``netbird_dns`` compares one.
+
+    The module updates a nameserver group when ip, ns_type or port differs,
+    reading a missing ns_type as udp and a missing port as 53.
+    """
+    port = nameserver.get('port', 53)
+    if isinstance(port, str):
+        # The module takes a port written as a string and sends a number.
+        try:
+            port = int(port)
+        except ValueError:
+            pass
+    return (
+        nameserver.get('ip', ''),
+        nameserver.get('ns_type', 'udp'),
+        port,
+    )
+
+
+def _sorted_nameserver_keys(nsgroup):
+    """Return a nameserver group's nameserver keys in a stable order.
+
+    Sorted on their text form, so a value the module would reject (a null
+    port, say) is compared rather than raising.
+    """
+    keys = [_nameserver_key(ns) for ns in (nsgroup.get('nameservers') or [])]
+    return sorted(keys, key=lambda key: [str(part) for part in key])
+
+
 def _compare_dns(current, desired, group_ids):
     """Compare a single DNS nameserver group and return list of change descriptions."""
     diffs = []
@@ -234,9 +264,7 @@ def _compare_dns(current, desired, group_ids):
     if cur_domains != des_domains:
         diffs.append('domains changed')
 
-    cur_ns = sorted(ns.get('ip', '') for ns in (current.get('nameservers') or []))
-    des_ns = sorted(ns.get('ip', '') for ns in (desired.get('nameservers') or []))
-    if cur_ns != des_ns:
+    if _sorted_nameserver_keys(current) != _sorted_nameserver_keys(desired):
         diffs.append('nameservers changed')
 
     cur_groups = sorted(_extract_ids(current.get('groups') or []))

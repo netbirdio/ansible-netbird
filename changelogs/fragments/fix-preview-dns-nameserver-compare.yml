@@ -1,0 +1,5 @@
+bugfixes:
+  - preview - a nameserver group's nameservers are compared by ``ip``,
+    ``ns_type`` and ``port``, as ``netbird_dns`` compares them. Only ``ip`` was
+    compared, so a port change previewed as no change and was then applied
+    (https://github.com/netbirdio/ansible-netbird/issues/80).
