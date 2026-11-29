@@ -16,6 +16,7 @@ description:
   - Update and delete peers in NetBird.
   - Peers are devices/machines connected to the NetBird network.
   - "Note: Peers are registered using setup keys, not created via API."
+  - An update changes only the options the task states. The others keep their current value.
 version_added: "1.0.0"
 author:
   - NetBird (@netbirdio)
@@ -177,6 +178,10 @@ from ansible_collections.community.ansible_netbird.plugins.module_utils.netbird_
 )
 
 
+REPLACED_ON_UPDATE = ('name', 'ssh_enabled', 'login_expiration_enabled',
+                      'inactivity_expiration_enabled')
+
+
 def peer_needs_update(current, params):
     """Check if peer needs to be updated."""
     for key in ['name', 'ssh_enabled', 'login_expiration_enabled',
@@ -251,16 +256,14 @@ def run_module():
         }
 
         if peer_needs_update(existing_peer, update_params):
+            # The API resets these four to an empty name / false when the
+            # request omits them, so unstated ones carry the current value.
+            # approval_required and ip are left alone when omitted.
+            for key in REPLACED_ON_UPDATE:
+                if update_params[key] is None:
+                    update_params[key] = existing_peer.get(key)
             if not module.check_mode:
-                peer, _unused = api.update_peer(
-                    peer_id,
-                    name=module.params['name'],
-                    ssh_enabled=module.params['ssh_enabled'],
-                    login_expiration_enabled=module.params['login_expiration_enabled'],
-                    inactivity_expiration_enabled=module.params['inactivity_expiration_enabled'],
-                    approval_required=module.params['approval_required'],
-                    ip=module.params['ip']
-                )
+                peer, _unused = api.update_peer(peer_id, **update_params)
                 result['peer'] = peer
             else:
                 result['peer'] = existing_peer
