@@ -1,0 +1,6 @@
+bugfixes:
+  - netbird_dns - nameservers that share an ``ip`` and differ by ``port`` are
+    no longer reported as changed when a task lists them in a different order
+    from the API. They were compared after sorting on ``ip`` alone, so the
+    task sent an update although nothing differed
+    (https://github.com/netbirdio/ansible-netbird/issues/81).

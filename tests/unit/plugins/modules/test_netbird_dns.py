@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # Copyright: (c) 2024-2026, NetBird and contributors
 # GNU General Public License v3.0+ (see LICENSE or https://www.gnu.org/licenses/gpl-3.0.txt)
-"""Unit tests for netbird_dns nameserver defaults.
+"""Unit tests for netbird_dns nameservers: defaults and change detection.
 
 Run via:
     ansible-test units --docker default
@@ -9,6 +9,10 @@ Run via:
 A nameserver's ``ns_type`` and ``port`` are documented with defaults (udp,
 53). The API rejects a nameserver without them, so a task giving only ``ip``
 must still send both.
+
+A nameserver group is updated when its nameservers differ, whatever order they
+are listed in. Two nameservers may share an ip and differ by port, and listing
+those in a different order is not a change either.
 
 The module's own argument spec is checked with ansible-core's
 ``ArgumentSpecValidator``, which is what ``AnsibleModule`` uses, so these
@@ -64,8 +68,11 @@ class ValidatedModule:
         pass
 
 
-def run_module(monkeypatch, params):
-    """Drive netbird_dns.main() with no existing groups, returning ``(module, calls)``."""
+def run_module(monkeypatch, params, existing=None):
+    """Drive netbird_dns.main(), returning ``(module, calls)``.
+
+    ``existing`` is the nameserver group the API already holds, if any.
+    """
     calls = []
     holder = {}
 
@@ -79,7 +86,11 @@ def run_module(monkeypatch, params):
             self.module = holder['module']
 
         def list_nameserver_groups(self):
-            return [], {}
+            return ([existing] if existing else []), {}
+
+        def update_nameserver_group(self, nsgroup_id, **kwargs):
+            calls.append(('update', nsgroup_id, kwargs))
+            return dict(existing, **kwargs), {}
 
         def create_nameserver_group(self, **kwargs):
             calls.append(('create', kwargs))
@@ -120,3 +131,56 @@ class TestNameserverDefaults:
         module, calls = run_module(monkeypatch, {'nameservers': [{'ip': '10.0.0.53', 'ns_type': 'tcp'}]})
         assert calls == []
         assert 'ns_type' in module.fail_kwargs['msg']
+
+
+def existing_group(nameservers):
+    return {
+        'id': 'ns-1',
+        'name': 'office-dns',
+        'description': '',
+        'nameservers': nameservers,
+        'groups': ['group-1'],
+        'domains': [],
+        'enabled': True,
+        'primary': False,
+        'search_domains_enabled': True,
+    }
+
+
+class TestNameserverOrder:
+
+    def test_nameservers_sharing_an_ip_listed_in_another_order_are_not_a_change(self, monkeypatch):
+        existing = existing_group([
+            {'ip': '10.0.0.53', 'ns_type': 'udp', 'port': 53},
+            {'ip': '10.0.0.53', 'ns_type': 'udp', 'port': 5353},
+        ])
+        module, calls = run_module(monkeypatch, {'nameservers': [
+            {'ip': '10.0.0.53', 'port': 5353},
+            {'ip': '10.0.0.53', 'port': 53},
+        ]}, existing=existing)
+        assert calls == []
+        assert module.exit_kwargs['changed'] is False
+
+    def test_a_port_change_among_nameservers_sharing_an_ip_is_still_a_change(self, monkeypatch):
+        existing = existing_group([
+            {'ip': '10.0.0.53', 'ns_type': 'udp', 'port': 53},
+            {'ip': '10.0.0.53', 'ns_type': 'udp', 'port': 5353},
+        ])
+        module, calls = run_module(monkeypatch, {'nameservers': [
+            {'ip': '10.0.0.53', 'port': 5354},
+            {'ip': '10.0.0.53', 'port': 53},
+        ]}, existing=existing)
+        assert [c[0] for c in calls] == ['update'], calls
+        assert module.exit_kwargs['changed'] is True
+
+    def test_nameservers_on_different_ips_listed_in_another_order_are_not_a_change(self, monkeypatch):
+        existing = existing_group([
+            {'ip': '10.0.0.53', 'ns_type': 'udp', 'port': 53},
+            {'ip': '10.0.0.54', 'ns_type': 'udp', 'port': 53},
+        ])
+        module, calls = run_module(monkeypatch, {'nameservers': [
+            {'ip': '10.0.0.54'},
+            {'ip': '10.0.0.53'},
+        ]}, existing=existing)
+        assert calls == []
+        assert module.exit_kwargs['changed'] is False
