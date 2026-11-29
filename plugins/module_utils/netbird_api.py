@@ -1137,6 +1137,50 @@ class NetBirdAPI:
         """Delete an agent-network AI provider."""
         return self.delete(f'/api/agent-network/providers/{_q(provider_id)}')
 
+    # Event-streaming integration operations.
+    # Cloud and Enterprise only; a self-hosted Community server answers 404.
+    # NetBird Cloud serves them under /api/integrations/event-streaming, and
+    # the API specification names /api/event-streaming, so the first of the
+    # two that answers is used.
+    EVENT_STREAM_PATHS = ('/api/integrations/event-streaming', '/api/event-streaming')
+
+    def _event_stream_path(self):
+        """Return the base path this server serves event-streaming under."""
+        if getattr(self, '_event_stream_base', None) is None:
+            self.list_event_streams()
+        return self._event_stream_base
+
+    def list_event_streams(self):
+        """List all event-streaming integrations."""
+        base = getattr(self, '_event_stream_base', None)
+        if base is not None:
+            return self.get(base)
+        for candidate in self.EVENT_STREAM_PATHS:
+            try:
+                result = self.get(candidate)
+            except NetBirdAPIError as e:
+                if e.status_code != 404 or candidate == self.EVENT_STREAM_PATHS[-1]:
+                    raise
+                continue
+            self._event_stream_base = candidate
+            return result
+
+    def get_event_stream(self, integration_id):
+        """Get a specific event-streaming integration (secret config values are masked)."""
+        return self.get(f'{self._event_stream_path()}/{_q(integration_id)}')
+
+    def create_event_stream(self, data):
+        """Create an event-streaming integration."""
+        return self.post(self._event_stream_path(), data=data)
+
+    def update_event_stream(self, integration_id, data):
+        """Update an event-streaming integration."""
+        return self.put(f'{self._event_stream_path()}/{_q(integration_id)}', data=data)
+
+    def delete_event_stream(self, integration_id):
+        """Delete an event-streaming integration."""
+        return self.delete(f'{self._event_stream_path()}/{_q(integration_id)}')
+
     # Agent Network operations — /api/agent-network.
 
     # Settings

@@ -11,6 +11,7 @@ action_groups:
     - netbird_an_settings
     - netbird_dns
     - netbird_dns_zone
+    - netbird_event_stream
     - netbird_group
     - netbird_idp
     - netbird_info

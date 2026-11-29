@@ -1,0 +1,363 @@
+# -*- coding: utf-8 -*-
+# Copyright: (c) 2026, Community
+# GNU General Public License v3.0+ (see LICENSE or https://www.gnu.org/licenses/gpl-3.0.txt)
+"""Unit tests for the netbird_event_stream module.
+
+An integration has no name, so it is matched on ``integration_id`` or, failing
+that, on ``platform`` plus ``config.url``. The API masks secret config values
+as ``****`` on read, so those are never compared and never reported.
+
+The module runs through ``main()`` with the real argument spec; only the API
+client is faked, so no request is made.
+"""
+
+from __future__ import absolute_import, division, print_function
+__metaclass__ = type
+
+import json
+
+import pytest
+from ansible.module_utils.common.arg_spec import ArgumentSpecValidator
+
+from ansible_collections.community.ansible_netbird.plugins.module_utils.netbird_api import NetBirdAPIError
+from ansible_collections.community.ansible_netbird.plugins.modules import netbird_event_stream
+
+
+SECRET = 'Bearer s3cr3t-token-value'
+
+EXISTING = {
+    'id': 7,
+    'account_id': 'acc_1',
+    'enabled': True,
+    'platform': 'generic_http',
+    'created_at': '2026-01-01T00:00:00Z',
+    'updated_at': '2026-01-01T00:00:00Z',
+    'config': {'url': 'https://events.invalid/', 'auth_header': '****', 'body_template': '{}'},
+}
+
+BASE_PARAMS = {
+    'api_url': 'https://api.example.test',
+    'api_token': 'token',
+    'validate_certs': True,
+    'timeout': 30,
+}
+
+
+class _Exit(Exception):
+    pass
+
+
+class ValidatedModule:
+    """Stands in for AnsibleModule, validating params against the real spec."""
+
+    def __init__(self, params, argument_spec, **kwargs):
+        self.check_mode = kwargs.get('_check_mode', False)
+        self.exit_kwargs = None
+        self.fail_kwargs = None
+        self._result = ArgumentSpecValidator(argument_spec).validate(params)
+        self.params = self._result.validated_parameters
+        self.required_one_of = kwargs.get('required_one_of')
+
+    def fail_on_invalid_params(self):
+        if self._result.error_messages:
+            self.fail_json(msg=' '.join(self._result.error_messages))
+
+    def exit_json(self, **kwargs):
+        self.exit_kwargs = kwargs
+        raise _Exit()
+
+    def fail_json(self, **kwargs):
+        self.fail_kwargs = kwargs
+        raise _Exit()
+
+    def warn(self, msg):
+        pass
+
+
+def run_module(monkeypatch, params, existing=None, check_mode=False, list_error=None, get_error=None):
+    """Drive netbird_event_stream.main(), returning ``(module, calls)``.
+
+    ``existing`` is the list of integrations the API holds.
+    """
+    existing = [] if existing is None else existing
+    calls = []
+    holder = {}
+
+    def module_factory(**kwargs):
+        holder['module'] = ValidatedModule(dict(BASE_PARAMS, **params), **kwargs)
+        holder['module'].check_mode = check_mode
+        holder['module'].fail_on_invalid_params()
+        return holder['module']
+
+    class FakeAPI:
+        def __init__(self, *args, **kwargs):
+            self.module = holder['module']
+
+        def list_event_streams(self):
+            if list_error:
+                raise list_error
+            return [dict(i) for i in existing], 200
+
+        def get_event_stream(self, integration_id):
+            if get_error:
+                raise get_error
+            for i in existing:
+                if i['id'] == integration_id:
+                    return dict(i), 200
+            raise NetBirdAPIError('not found', status_code=404)
+
+        def create_event_stream(self, data):
+            calls.append(('create', json.loads(json.dumps(data))))
+            # The spec says POST may ignore ``enabled``; model a server that does.
+            return dict(data, id=99, enabled=True), 200
+
+        def update_event_stream(self, integration_id, data):
+            calls.append(('update', integration_id, json.loads(json.dumps(data))))
+            return dict(data, id=integration_id), 200
+
+        def delete_event_stream(self, integration_id):
+            calls.append(('delete', integration_id))
+            return {}, 200
+
+    monkeypatch.setattr(netbird_event_stream, 'AnsibleModule', module_factory)
+    monkeypatch.setattr(netbird_event_stream, 'NetBirdAPI', FakeAPI)
+
+    with pytest.raises(_Exit):
+        netbird_event_stream.main()
+
+    return holder['module'], calls
+
+
+class TestCreate:
+
+    def test_creates_when_nothing_matches(self, monkeypatch):
+        module, calls = run_module(monkeypatch, {
+            'platform': 'generic_http',
+            'config': {'url': 'https://events.invalid/'},
+            'secret_config': {'auth_header': SECRET},
+        })
+        assert module.fail_kwargs is None, module.fail_kwargs
+        assert calls == [('create', {
+            'platform': 'generic_http',
+            'enabled': True,
+            'config': {'url': 'https://events.invalid/', 'auth_header': SECRET},
+        })]
+        assert module.exit_kwargs['changed'] is True
+
+    def test_a_different_url_is_a_different_integration(self, monkeypatch):
+        module, calls = run_module(monkeypatch, {
+            'platform': 'generic_http',
+            'config': {'url': 'https://other.invalid/'},
+        }, existing=[EXISTING])
+        assert [c[0] for c in calls] == ['create']
+
+    def test_creation_needs_a_platform_and_config(self, monkeypatch):
+        module, calls = run_module(monkeypatch, {'platform': 'generic_http'})
+        assert calls == []
+        assert 'config' in module.fail_kwargs['msg']
+
+    def test_enabled_false_is_applied_when_the_api_ignores_it_on_create(self, monkeypatch):
+        """The spec says POST may ignore ``enabled``; the module follows up."""
+        module, calls = run_module(monkeypatch, {
+            'platform': 'generic_http',
+            'enabled': False,
+            'config': {'url': 'https://events.invalid/'},
+        })
+        assert [c[0] for c in calls] == ['create', 'update']
+        assert calls[1][1] == 99
+        assert calls[1][2]['enabled'] is False
+
+
+class TestIdempotence:
+
+    def test_matching_integration_is_no_change(self, monkeypatch):
+        module, calls = run_module(monkeypatch, {
+            'platform': 'generic_http',
+            'enabled': True,
+            'config': {'url': 'https://events.invalid/', 'body_template': '{}'},
+        }, existing=[EXISTING])
+        assert calls == []
+        assert module.exit_kwargs['changed'] is False
+        assert module.exit_kwargs['integration']['id'] == 7
+
+    def test_a_masked_secret_does_not_cause_a_change(self, monkeypatch):
+        """The API returns '****' for the secret; supplying it must not diff."""
+        module, calls = run_module(monkeypatch, {
+            'platform': 'generic_http',
+            'config': {'url': 'https://events.invalid/'},
+            'secret_config': {'auth_header': SECRET},
+        }, existing=[EXISTING])
+        assert calls == []
+        assert module.exit_kwargs['changed'] is False
+
+    def test_a_masked_value_given_in_config_is_not_compared(self, monkeypatch):
+        module, calls = run_module(monkeypatch, {
+            'integration_id': 7,
+            'config': {'auth_header': 'whatever'},
+        }, existing=[EXISTING])
+        assert calls == []
+        assert module.exit_kwargs['changed'] is False
+
+
+class TestUpdate:
+
+    def test_a_changed_returned_field_updates_and_keeps_the_rest(self, monkeypatch):
+        module, calls = run_module(monkeypatch, {
+            'platform': 'generic_http',
+            'config': {'url': 'https://events.invalid/', 'body_template': '{"a": 1}'},
+        }, existing=[EXISTING])
+        assert calls == [('update', 7, {
+            'platform': 'generic_http',
+            'enabled': True,
+            'config': {'url': 'https://events.invalid/', 'body_template': '{"a": 1}'},
+        })]
+        assert module.exit_kwargs['changed'] is True
+
+    def test_enabled_change_updates(self, monkeypatch):
+        module, calls = run_module(monkeypatch, {'integration_id': 7, 'enabled': False}, existing=[EXISTING])
+        assert calls == [('update', 7, {
+            'platform': 'generic_http',
+            'enabled': False,
+            'config': {'url': 'https://events.invalid/', 'body_template': '{}'},
+        })]
+
+    def test_the_secret_rides_along_when_an_update_happens(self, monkeypatch):
+        module, calls = run_module(monkeypatch, {
+            'integration_id': 7,
+            'enabled': False,
+            'secret_config': {'auth_header': SECRET},
+        }, existing=[EXISTING])
+        assert calls[0][2]['config']['auth_header'] == SECRET
+        assert SECRET not in json.dumps(module.exit_kwargs)
+
+    def test_the_platform_cannot_be_changed(self, monkeypatch):
+        module, calls = run_module(monkeypatch, {'integration_id': 7, 'platform': 'datadog'}, existing=[EXISTING])
+        assert calls == []
+        assert 'platform' in module.fail_kwargs['msg']
+
+
+class TestAbsent:
+
+    def test_deletes_a_matching_integration(self, monkeypatch):
+        module, calls = run_module(monkeypatch, {
+            'state': 'absent',
+            'platform': 'generic_http',
+            'config': {'url': 'https://events.invalid/'},
+        }, existing=[EXISTING])
+        assert calls == [('delete', 7)]
+        assert module.exit_kwargs['changed'] is True
+
+    def test_deletes_by_id(self, monkeypatch):
+        module, calls = run_module(monkeypatch, {'state': 'absent', 'integration_id': 7}, existing=[EXISTING])
+        assert calls == [('delete', 7)]
+
+    def test_already_missing_is_no_change(self, monkeypatch):
+        module, calls = run_module(monkeypatch, {
+            'state': 'absent',
+            'platform': 'generic_http',
+            'config': {'url': 'https://gone.invalid/'},
+        }, existing=[EXISTING])
+        assert calls == []
+        assert module.exit_kwargs['changed'] is False
+
+    def test_missing_id_is_no_change(self, monkeypatch):
+        module, calls = run_module(monkeypatch, {'state': 'absent', 'integration_id': 123}, existing=[EXISTING])
+        assert calls == []
+        assert module.exit_kwargs['changed'] is False
+
+
+class TestAmbiguity:
+
+    def test_two_matches_fail_rather_than_pick_one(self, monkeypatch):
+        twin = dict(EXISTING, id=8)
+        module, calls = run_module(monkeypatch, {
+            'platform': 'generic_http',
+            'config': {'url': 'https://events.invalid/'},
+        }, existing=[EXISTING, twin])
+        assert calls == []
+        assert '2' in module.fail_kwargs['msg']
+        assert 'integration_id' in module.fail_kwargs['msg']
+
+    def test_two_matches_fail_on_delete_too(self, monkeypatch):
+        twin = dict(EXISTING, id=8)
+        module, calls = run_module(monkeypatch, {
+            'state': 'absent',
+            'platform': 'generic_http',
+            'config': {'url': 'https://events.invalid/'},
+        }, existing=[EXISTING, twin])
+        assert calls == []
+        assert module.fail_kwargs is not None
+
+
+class TestUnavailable:
+
+    def test_a_404_on_list_says_the_feature_is_not_available(self, monkeypatch):
+        module, calls = run_module(monkeypatch, {
+            'platform': 'generic_http',
+            'config': {'url': 'https://events.invalid/'},
+        }, list_error=NetBirdAPIError('not found', status_code=404))
+        assert calls == []
+        assert 'not available on this server' in module.fail_kwargs['msg']
+
+    def test_a_404_on_get_by_id_with_no_endpoint_says_the_same(self, monkeypatch):
+        module, calls = run_module(
+            monkeypatch, {'integration_id': 7},
+            get_error=NetBirdAPIError('not found', status_code=404),
+            list_error=NetBirdAPIError('not found', status_code=404),
+        )
+        assert 'not available on this server' in module.fail_kwargs['msg']
+
+    def test_other_errors_pass_through(self, monkeypatch):
+        module, calls = run_module(
+            monkeypatch, {'platform': 'generic_http', 'config': {'url': 'x'}},
+            list_error=NetBirdAPIError('boom', status_code=500),
+        )
+        assert 'not available' not in module.fail_kwargs['msg']
+        assert module.fail_kwargs['status_code'] == 500
+
+
+class TestCheckMode:
+
+    def test_create_sends_nothing(self, monkeypatch):
+        module, calls = run_module(monkeypatch, {
+            'platform': 'generic_http',
+            'config': {'url': 'https://events.invalid/'},
+            'secret_config': {'auth_header': SECRET},
+        }, check_mode=True)
+        assert calls == []
+        assert module.exit_kwargs['changed'] is True
+        assert SECRET not in json.dumps(module.exit_kwargs)
+
+    def test_update_sends_nothing(self, monkeypatch):
+        module, calls = run_module(monkeypatch, {'integration_id': 7, 'enabled': False}, existing=[EXISTING], check_mode=True)
+        assert calls == []
+        assert module.exit_kwargs['changed'] is True
+
+    def test_delete_sends_nothing(self, monkeypatch):
+        module, calls = run_module(monkeypatch, {'state': 'absent', 'integration_id': 7}, existing=[EXISTING], check_mode=True)
+        assert calls == []
+        assert module.exit_kwargs['changed'] is True
+
+
+class TestSecrets:
+
+    def test_the_secret_is_never_in_the_result(self, monkeypatch):
+        module, calls = run_module(monkeypatch, {
+            'platform': 'generic_http',
+            'config': {'url': 'https://events.invalid/'},
+            'secret_config': {'auth_header': SECRET},
+        })
+        assert calls[0][1]['config']['auth_header'] == SECRET
+        assert SECRET not in json.dumps(module.exit_kwargs)
+
+    def test_secret_config_is_no_log_in_the_argument_spec(self, monkeypatch):
+        captured = {}
+
+        def factory(**kwargs):
+            captured.update(kwargs)
+            raise _Exit()
+
+        monkeypatch.setattr(netbird_event_stream, 'AnsibleModule', factory)
+        with pytest.raises(_Exit):
+            netbird_event_stream.main()
+        assert captured['argument_spec']['secret_config']['no_log'] is True
