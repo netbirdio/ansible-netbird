@@ -22,12 +22,17 @@ options:
   state:
     description:
       - The desired state of the user.
+      - Defaults to C(present) when O(action) is not given.
+      - Mutually exclusive with O(action).
     type: str
     choices: ['present', 'absent']
+    default: present
   user_id:
     description:
       - The unique identifier of the user.
-      - Required when state is absent or when updating an existing user.
+      - Required when O(state=absent), except for a service user that is removed by O(name).
+      - Required when using O(action).
+      - Without it, an existing user is found by O(email), or by O(name) for a service user.
     type: str
   email:
     description:
@@ -37,6 +42,9 @@ options:
   name:
     description:
       - User's full name.
+      - With O(is_service_user=true), identifies the service user when O(user_id) is not given.
+      - With O(state=absent) and O(is_service_user=true) and no O(user_id), the service user with this name is
+        deleted. The task fails when more than one service user has the name, and reports no change when none does.
     type: str
   role:
     description:
@@ -66,7 +74,7 @@ options:
       - Action to perform on the user.
       - Use 'approve' to approve a user with pending approval status.
       - Use 'reject' to reject a user with pending approval status.
-      - Mutually exclusive with state.
+      - Mutually exclusive with O(state). A task that gives O(action) does nothing else.
     type: str
     choices: ['approve', 'reject']
   resend_invitation:
@@ -115,6 +123,22 @@ EXAMPLES = r'''
     user_id: "user-id-123"
     is_blocked: true
     state: present
+
+- name: Create a service user without stating state (defaults to present)
+  community.ansible_netbird.netbird_user:
+    api_url: "https://netbird.example.com"
+    api_token: "{{ netbird_token }}"
+    name: "ci-bot"
+    role: "user"
+    is_service_user: true
+
+- name: Delete a service user by name
+  community.ansible_netbird.netbird_user:
+    api_url: "https://netbird.example.com"
+    api_token: "{{ netbird_token }}"
+    name: "ci-bot"
+    is_service_user: true
+    state: absent
 
 - name: Delete a user
   community.ansible_netbird.netbird_user:
@@ -208,7 +232,7 @@ def run_module():
     """Main module execution."""
     argument_spec = netbird_argument_spec()
     argument_spec.update(
-        state=dict(type='str', choices=['present', 'absent']),
+        state=dict(type='str', default='present', choices=['present', 'absent']),
         user_id=dict(type='str'),
         email=dict(type='str'),
         name=dict(type='str'),
@@ -223,11 +247,7 @@ def run_module():
     module = AnsibleModule(
         argument_spec=argument_spec,
         supports_check_mode=True,
-        required_if=[
-            ('state', 'absent', ['user_id']),
-        ],
         mutually_exclusive=[['state', 'action']],
-        required_one_of=[['state', 'action']]
     )
 
     api = NetBirdAPI(
@@ -277,10 +297,20 @@ def run_module():
             result['msg'] = 'Invitation resent successfully'
             module.exit_json(**result)
 
+        # A regular user is removed by id only; a service user may be removed by name
+        if state == 'absent' and not user_id and not (is_service_user and name):
+            module.fail_json(
+                msg="state is absent but user_id is missing; user_id is required unless "
+                    "removing a service user by name (is_service_user: true and name)")
+
         # Find existing user
         existing_user = None
         if user_id:
             existing_user, _unused = api.get_user(user_id)
+        elif state == 'absent':
+            # Without user_id only a service user is removed, and only by name;
+            # an email in the task must not select a different user to delete.
+            existing_user = find_user_by_name(api, name, is_service_user=True)
         elif email:
             existing_user = find_user_by_email(api, email)
         elif name and is_service_user:
