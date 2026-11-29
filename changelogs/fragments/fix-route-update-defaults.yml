@@ -1,0 +1,11 @@
+bugfixes:
+  - netbird_route - updating a route reset ``description``, ``metric``,
+    ``masquerade``, ``enabled`` and ``keep_route`` to the module defaults,
+    and an update that stated no ``groups``, ``network`` or peer, such as
+    disabling a route by ``route_id``, failed. The options no longer have
+    argument defaults, so an option the task does not state keeps the
+    route's current value on update, and the full current route is sent
+    because the API replaces it on PUT. The defaults applied when creating
+    a route are unchanged, and creating a route without ``groups`` now
+    fails with a clear message
+    (https://github.com/netbirdio/ansible-netbird/issues/89).
