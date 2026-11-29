@@ -1,0 +1,5 @@
+bugfixes:
+  - netbird_peer - an update sent only the options the task stated, and the API reset the others,
+    clearing the peer name and turning off ``ssh_enabled``, ``login_expiration_enabled`` and
+    ``inactivity_expiration_enabled``. Options a task does not state now keep their current value
+    (https://github.com/netbirdio/ansible-netbird/issues/85).
