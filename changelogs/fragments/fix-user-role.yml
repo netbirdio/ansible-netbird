@@ -1,0 +1,6 @@
+bugfixes:
+  - netbird_user - an update that did not state ``role`` set the user's role
+    to ``user``, and one that did not state ``is_blocked`` unblocked a blocked
+    user. Both are now kept from the current user when left out, and a new
+    user is still created with the ``user`` role when ``role`` is not given
+    (https://github.com/netbirdio/ansible-netbird/issues/84).
