@@ -1,0 +1,7 @@
+bugfixes:
+  - netbird_service - an update no longer clears settings the module has no
+    option for. The service's ``access_restrictions``, its ``auth.header_auths``
+    (the server keeps the stored value of each enabled one) and the ``request_timeout``,
+    ``session_idle_timeout`` and ``custom_headers`` options of a target that
+    matches a current one are now carried over from the current service
+    (https://github.com/netbirdio/ansible-netbird/issues/86).

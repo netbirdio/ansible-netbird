@@ -87,6 +87,9 @@ options:
       - Backend targets. Matched by C(target_id) plus C(host) and C(port).
       - When set, targets not in the list are removed and an explicit empty
         list C([]) removes all. Omit the option to leave targets unmanaged.
+      - Target options the module has no option for, such as C(request_timeout),
+        C(session_idle_timeout) and C(custom_headers), are kept on a target
+        that matches a current one, and are not set on a new target.
     type: list
     elements: dict
     suboptions:
@@ -220,6 +223,9 @@ options:
         are gated by C(access_groups), so auth schemes do not apply to them.
       - The API masks stored secrets, so a change to an already-enabled password
         or PIN value cannot be detected and will not trigger an update.
+      - Header authentication set outside the module (C(header_auths)) is kept
+        whenever C(auth) is set, and the server keeps the stored value of each
+        enabled one.
     type: dict
     suboptions:
       bearer_auth:
@@ -603,7 +609,7 @@ def build_auth(auth, current_auth=None):
             return current_auth[name]
         return default
 
-    return {
+    payload = {
         'bearer_auth': _scheme(
             'bearer_auth',
             lambda b: {
@@ -629,6 +635,16 @@ def build_auth(auth, current_auth=None):
             {'enabled': False, 'pin': ''},
         ),
     }
+    # The module has no option for header auths, so the current ones are kept.
+    # Responses clear the value; it is sent empty, which the server fills from
+    # the stored hash of the enabled header with the same name, so whatever a
+    # response carries in its place is never written over the secret.
+    if current_auth.get('header_auths') is not None:
+        payload['header_auths'] = [
+            {'enabled': h.get('enabled', False), 'header': h.get('header', ''), 'value': ''}
+            for h in current_auth['header_auths']
+        ]
+    return payload
 
 
 def build_body(params, domain, current=None):
@@ -668,6 +684,7 @@ def build_body(params, domain, current=None):
     if params.get('targets') is not None:
         targets = [build_target(t, body['mode']) for t in params['targets']]
         resolve_access_actions(targets, params['targets'], current.get('targets'))
+        keep_unmanaged_options(targets, current.get('targets'))
         body['targets'] = targets
     elif current.get('targets') is not None:
         body['targets'] = current['targets']
@@ -675,7 +692,30 @@ def build_body(params, domain, current=None):
         body['auth'] = build_auth(params['auth'], current.get('auth'))
     elif current.get('auth') is not None:
         body['auth'] = current['auth']
+    # No option manages it: carried over so an update does not clear it.
+    if current.get('access_restrictions') is not None:
+        body['access_restrictions'] = current['access_restrictions']
     return body
+
+
+MANAGED_TARGET_OPTIONS = ('direct_upstream', 'skip_tls_verify', 'proxy_protocol', 'path_rewrite')
+
+
+def keep_unmanaged_options(payloads, current_targets):
+    """Carry over the target options the module has no option for.
+
+    Each target is matched to a current one the way changes are detected
+    (``match_targets``); a matched target keeps the current target's other
+    options (``request_timeout``, ``session_idle_timeout``, ``custom_headers``
+    and any the server adds), and a new target gets none.
+    """
+    matched, _unused = match_targets(current_targets, payloads)
+    for current_target, payload in matched:
+        if current_target is None:
+            continue
+        for key, value in (current_target.get('options') or {}).items():
+            if key not in MANAGED_TARGET_OPTIONS:
+                payload['options'].setdefault(key, value)
 
 
 def target_key(target):
@@ -688,12 +728,21 @@ def target_key(target):
 
 
 def pair_targets(current, desired):
-    """Pair each desired target with a current one; None if they do not pair up.
+    """Pair each desired target with a current one; None if they do not pair up."""
+    pairs, unmatched = match_targets(current, desired)
+    if unmatched or any(match is None for match, _wanted in pairs):
+        return None
+    return pairs
 
-    Targets are matched by ``target_key``. A path may hold an enabled target
-    and a disabled standby that share every key field, so a key can match more
-    than one target; those pair one-to-one, same enabled state first, rather
-    than collapsing so that one hides a change to the other.
+
+def match_targets(current, desired):
+    """Match each desired target to a current one, or None.
+
+    Returns the ``(current, desired)`` pairs and the current targets left
+    unmatched. Targets are matched by ``target_key``. A path may hold an
+    enabled target and a disabled standby that share every key field, so a
+    key can match more than one target; those pair one-to-one, same enabled
+    state first, rather than collapsing so that one hides a change to the other.
     """
     groups = {}
     for target in current or []:
@@ -702,7 +751,8 @@ def pair_targets(current, desired):
     for wanted in desired or []:
         pool = groups.get(target_key(wanted))
         if not pool:
-            return None
+            pairs.append((None, wanted))
+            continue
         # Same enabled state and protocol first: standbys sharing a key are
         # told apart by what they are, not by their order in the list.
         match = min(pool, key=lambda t: (target_enabled(t) != target_enabled(wanted),
@@ -711,9 +761,7 @@ def pair_targets(current, desired):
                                          != (wanted.get('access_action') or 'inherit')))
         pool.remove(match)
         pairs.append((match, wanted))
-    if any(groups.values()):
-        return None
-    return pairs
+    return pairs, [t for pool in groups.values() for t in pool]
 
 
 def targets_differ(current, desired):

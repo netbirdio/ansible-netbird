@@ -26,6 +26,8 @@ __metaclass__ = type
 
 import pytest
 
+from ansible.module_utils.common.arg_spec import ArgumentSpecValidator
+
 from ansible_collections.community.ansible_netbird.plugins.modules.netbird_service import (
     AmbiguousAccessAction,
     pair_targets,
@@ -787,6 +789,207 @@ class TestUpdateOnAServerWithoutTheField:
         assert kind is Fail
         assert api.calls == []
         assert 'v0.81.0' in result['msg']
+
+
+class ValidatedModule:
+    """Stands in for AnsibleModule, validating params against the real spec."""
+
+    def __init__(self, params, argument_spec, check_mode=False, **kwargs):
+        self.check_mode = check_mode
+        result = ArgumentSpecValidator(argument_spec).validate(params)
+        if result.error_messages:
+            raise Fail({'msg': ' '.join(result.error_messages)})
+        self.params = result.validated_parameters
+
+    def exit_json(self, **kwargs):
+        raise Exit(kwargs)
+
+    def fail_json(self, **kwargs):
+        raise Fail(kwargs)
+
+
+def run_validated(monkeypatch, api, params, check_mode=False):
+    """Drive main() with the real argument spec; only NetBirdAPI is faked."""
+    full = dict(api_url='https://netbird.example.com', api_token='t', domain='app.example.com', **params)
+    monkeypatch.setattr(netbird_service, 'AnsibleModule',
+                        lambda **kwargs: ValidatedModule(full, check_mode=check_mode, **kwargs))
+    monkeypatch.setattr(netbird_service, 'NetBirdAPI', lambda *a, **k: api)
+    with pytest.raises((Exit, Fail)) as raised:
+        netbird_service.main()
+    return raised.type, raised.value.args[0]
+
+
+def configured_service():
+    """A public HTTP service, as GET returns it, carrying settings the module
+    has no option for: access restrictions, a header auth (its value cleared,
+    as the API does in every response) and per-target options."""
+    return {
+        'id': 'svc-1', 'domain': 'app.example.com', 'name': 'app.example.com',
+        'mode': 'http', 'private': False, 'enabled': True, 'listen_port': 0,
+        'pass_host_header': False, 'rewrite_redirects': False,
+        'access_restrictions': {
+            'allowed_cidrs': ['192.0.2.0/24'],
+            'blocked_countries': ['XX'],
+            'crowdsec_mode': 'enforce',
+        },
+        'auth': {
+            'bearer_auth': {'enabled': True, 'distribution_groups': ['grp-1']},
+            'password_auth': {'enabled': False},
+            'pin_auth': {'enabled': False},
+            'header_auths': [
+                {'enabled': True, 'header': 'X-Api-Key', 'value': ''},
+                {'enabled': False, 'header': 'X-Old-Key', 'value': ''},
+            ],
+        },
+        'targets': [
+            {'target_id': 'res-1', 'target_type': 'host', 'host': '10.0.0.1', 'port': 8080,
+             'path': '/', 'protocol': 'http', 'enabled': True, 'access_action': 'inherit',
+             'options': {'direct_upstream': True, 'path_rewrite': 'preserve',
+                         'request_timeout': '45s', 'session_idle_timeout': '2m0s',
+                         'custom_headers': {'X-Tenant': 'acme'}}},
+            {'target_id': 'res-2', 'target_type': 'host', 'host': '10.0.0.2', 'port': 9090,
+             'path': '/api', 'protocol': 'http', 'enabled': True, 'access_action': 'inherit',
+             'options': {'direct_upstream': True, 'path_rewrite': 'preserve',
+                         'request_timeout': '10s'}},
+        ],
+    }
+
+
+def configured_task(**overrides):
+    """The task that states configured_service()'s targets and bearer auth."""
+    task = {
+        'targets': [
+            {'target_id': 'res-1', 'target_type': 'host', 'port': 8080, 'path': '/'},
+            {'target_id': 'res-2', 'target_type': 'host', 'port': 9090, 'path': '/api'},
+        ],
+        'auth': {'bearer_auth': {'enabled': True, 'distribution_groups': ['grp-1']}},
+    }
+    task.update(overrides)
+    return task
+
+
+def update_body(api):
+    updates = [c for c in api.calls if c[0] == 'update']
+    assert len(updates) == 1, api.calls
+    return updates[0][2]
+
+
+class TestUpdateKeepsUnmanagedSettings:
+    """The API replaces the whole service on PUT, so settings the module has no
+    option for must be carried over from the current service, or an update
+    clears them."""
+
+    def test_access_restrictions_are_kept(self, monkeypatch):
+        api = FakeAPI([configured_service()], supported=True)
+        kind, result = run_validated(monkeypatch, api, configured_task(enabled=False))
+        assert kind is Exit and result['changed'] is True
+        assert update_body(api)['access_restrictions'] == {
+            'allowed_cidrs': ['192.0.2.0/24'],
+            'blocked_countries': ['XX'],
+            'crowdsec_mode': 'enforce',
+        }
+
+    def test_access_restrictions_are_kept_when_auth_and_targets_are_omitted(self, monkeypatch):
+        api = FakeAPI([configured_service()], supported=True)
+        kind, _result = run_validated(monkeypatch, api, {'enabled': False})
+        assert kind is Exit
+        assert update_body(api)['access_restrictions']['crowdsec_mode'] == 'enforce'
+
+    def test_header_auths_are_kept_when_auth_is_stated(self, monkeypatch):
+        """Sent with an empty value, which the server fills from the stored
+        hash of the enabled header with the same name."""
+        api = FakeAPI([configured_service()], supported=True)
+        kind, _result = run_validated(monkeypatch, api, configured_task(enabled=False))
+        assert kind is Exit
+        auth = update_body(api)['auth']
+        assert auth['header_auths'] == [
+            {'enabled': True, 'header': 'X-Api-Key', 'value': ''},
+            {'enabled': False, 'header': 'X-Old-Key', 'value': ''},
+        ]
+        assert auth['bearer_auth'] == {'enabled': True, 'distribution_groups': ['grp-1']}
+
+    def test_a_returned_header_value_is_never_sent_back(self, monkeypatch):
+        """Whatever a response carries in place of the secret, it must not be
+        written over the stored hash."""
+        service = configured_service()
+        service['auth']['header_auths'] = [{'enabled': True, 'header': 'X-Api-Key', 'value': '********'}]
+        api = FakeAPI([service], supported=True)
+        kind, _result = run_validated(monkeypatch, api, configured_task(enabled=False))
+        assert kind is Exit
+        assert update_body(api)['auth']['header_auths'] == [
+            {'enabled': True, 'header': 'X-Api-Key', 'value': ''},
+        ]
+
+    def test_no_header_auths_are_added_where_there_are_none(self, monkeypatch):
+        service = configured_service()
+        del service['auth']['header_auths']
+        api = FakeAPI([service], supported=True)
+        kind, _result = run_validated(monkeypatch, api, configured_task(enabled=False))
+        assert kind is Exit
+        assert 'header_auths' not in update_body(api)['auth']
+
+    def test_unmanaged_target_options_are_kept_per_target(self, monkeypatch):
+        api = FakeAPI([configured_service()], supported=True)
+        kind, _result = run_validated(monkeypatch, api, configured_task(enabled=False))
+        assert kind is Exit
+        targets = update_body(api)['targets']
+        assert targets[0]['options'] == {
+            'direct_upstream': True, 'skip_tls_verify': False, 'proxy_protocol': False,
+            'path_rewrite': 'preserve',
+            'request_timeout': '45s', 'session_idle_timeout': '2m0s',
+            'custom_headers': {'X-Tenant': 'acme'},
+        }
+        assert targets[1]['options'] == {
+            'direct_upstream': True, 'skip_tls_verify': False, 'proxy_protocol': False,
+            'path_rewrite': 'preserve', 'request_timeout': '10s',
+        }
+
+    def test_a_stated_option_still_wins_over_the_current_one(self, monkeypatch):
+        task = configured_task()
+        task['targets'][0]['skip_tls_verify'] = True
+        task['targets'][0]['path_rewrite'] = 'default'
+        api = FakeAPI([configured_service()], supported=True)
+        kind, result = run_validated(monkeypatch, api, task)
+        assert kind is Exit and result['changed'] is True
+        options = update_body(api)['targets'][0]['options']
+        assert options['skip_tls_verify'] is True
+        assert options['path_rewrite'] == 'default'
+        assert options['custom_headers'] == {'X-Tenant': 'acme'}
+
+    def test_a_new_target_gets_no_other_targets_options(self, monkeypatch):
+        """Matched like the change check matches targets: by target_id, port
+        and path (and host for a subnet). A different port is a new target."""
+        task = configured_task()
+        task['targets'][0]['port'] = 8081
+        api = FakeAPI([configured_service()], supported=True)
+        kind, _result = run_validated(monkeypatch, api, task)
+        assert kind is Exit
+        assert update_body(api)['targets'][0]['options'] == {
+            'direct_upstream': True, 'skip_tls_verify': False, 'proxy_protocol': False,
+            'path_rewrite': 'preserve',
+        }
+
+    @pytest.mark.parametrize('check_mode', [False, True])
+    def test_an_unchanged_task_writes_nothing(self, monkeypatch, check_mode):
+        api = FakeAPI([configured_service()], supported=True)
+        kind, result = run_validated(monkeypatch, api, configured_task(), check_mode=check_mode)
+        assert kind is Exit and result['changed'] is False
+        assert writes(api) == []
+
+    def test_check_mode_writes_nothing_for_a_change(self, monkeypatch):
+        api = FakeAPI([configured_service()], supported=True)
+        kind, result = run_validated(monkeypatch, api, configured_task(enabled=False), check_mode=True)
+        assert kind is Exit and result['changed'] is True
+        assert writes(api) == []
+
+    def test_a_create_sends_none_of_them(self, monkeypatch):
+        api = FakeAPI([], supported=True)
+        kind, _result = run_validated(monkeypatch, api, configured_task())
+        assert kind is Exit
+        body = [c for c in api.calls if c[0] == 'create'][0][1]
+        assert 'access_restrictions' not in body
+        assert 'header_auths' not in body['auth']
+        assert 'custom_headers' not in body['targets'][0]['options']
 
 
 if __name__ == "__main__":
