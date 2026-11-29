@@ -305,5 +305,184 @@ class TestSkipAutoApply:
         assert 'skip_auto_apply' not in writes[0][2]
 
 
+# A route whose every option differs from the module defaults.
+CUSTOM_ROUTE = {
+    'id': 'route-2',
+    'network_id': 'office',
+    'network': '10.254.251.0/24',
+    'network_type': 'IPv4',
+    'description': 'keep me',
+    'peer': '',
+    'peer_groups': ['g-peers'],
+    'metric': 100,
+    'masquerade': False,
+    'enabled': True,
+    'groups': [{'id': 'g-dist', 'name': 'dist'}],
+    'keep_route': True,
+    'domains': [],
+    'access_control_groups': ['g-acl'],
+    'skip_auto_apply': False,
+}
+
+BASE_TASK = {'api_url': 'https://api.example.test', 'api_token': 'token'}
+
+
+class TestUpdateKeepsUnstatedOptions:
+
+    def test_disable_by_route_id_sends_the_full_current_route(self, monkeypatch):
+        task = dict(BASE_TASK, route_id='route-2', enabled=False)
+        module, writes = run_module(monkeypatch, task, routes=[CUSTOM_ROUTE])
+        assert module.fail_kwargs is None, module.fail_kwargs
+        assert module.exit_kwargs['changed'] is True
+        assert writes == [('PUT', '/api/routes/route-2', {
+            'network_id': 'office',
+            'network': '10.254.251.0/24',
+            'peer_groups': ['g-peers'],
+            'description': 'keep me',
+            'metric': 100,
+            'masquerade': False,
+            'enabled': False,
+            'groups': ['g-dist'],
+            'keep_route': True,
+            'access_control_groups': ['g-acl'],
+            'skip_auto_apply': False,
+        })]
+
+    def test_description_only_change_by_network_id(self, monkeypatch):
+        task = dict(BASE_TASK, network_id='office', description='new text')
+        module, writes = run_module(monkeypatch, task, routes=[CUSTOM_ROUTE])
+        assert module.fail_kwargs is None, module.fail_kwargs
+        assert writes == [('PUT', '/api/routes/route-2', {
+            'network_id': 'office',
+            'network': '10.254.251.0/24',
+            'peer_groups': ['g-peers'],
+            'description': 'new text',
+            'metric': 100,
+            'masquerade': False,
+            'enabled': True,
+            'groups': ['g-dist'],
+            'keep_route': True,
+            'access_control_groups': ['g-acl'],
+            'skip_auto_apply': False,
+        })]
+
+    def test_a_disabled_route_stays_disabled(self, monkeypatch):
+        route = dict(CUSTOM_ROUTE, enabled=False)
+        task = dict(BASE_TASK, network_id='office', metric=50)
+        module, writes = run_module(monkeypatch, task, routes=[route])
+        assert writes[0][2]['enabled'] is False
+        assert writes[0][2]['metric'] == 50
+
+    def test_a_task_restating_only_network_and_groups_changes_nothing_else(self, monkeypatch):
+        task = dict(BASE_TASK, network_id='office', network='10.1.0.0/24', groups=['g-dist'])
+        module, writes = run_module(monkeypatch, task, routes=[CUSTOM_ROUTE])
+        body = writes[0][2]
+        assert body['network'] == '10.1.0.0/24'
+        assert (body['description'], body['metric'], body['masquerade'], body['keep_route']) == (
+            'keep me', 100, False, True)
+
+    def test_stating_peer_id_drops_the_current_peer_groups(self, monkeypatch):
+        task = dict(BASE_TASK, network_id='office', peer_id='peer-9')
+        module, writes = run_module(monkeypatch, task, routes=[CUSTOM_ROUTE])
+        assert writes[0][2]['peer'] == 'peer-9'
+        assert 'peer_groups' not in writes[0][2]
+
+    def test_stating_peer_groups_drops_the_current_peer(self, monkeypatch):
+        route = dict(CUSTOM_ROUTE, peer='peer-1')
+        del route['peer_groups']
+        task = dict(BASE_TASK, network_id='office', peer_groups=['g-new'])
+        module, writes = run_module(monkeypatch, task, routes=[route])
+        assert writes[0][2]['peer_groups'] == ['g-new']
+        assert 'peer' not in writes[0][2]
+
+    def test_a_routing_peer_is_carried_over(self, monkeypatch):
+        route = dict(CUSTOM_ROUTE, peer='peer-1')
+        del route['peer_groups']
+        task = dict(BASE_TASK, route_id='route-2', enabled=False)
+        module, writes = run_module(monkeypatch, task, routes=[route])
+        assert writes[0][2]['peer'] == 'peer-1'
+        assert 'peer_groups' not in writes[0][2]
+
+    def test_stating_domains_drops_the_current_network(self, monkeypatch):
+        task = dict(BASE_TASK, network_id='office', domains=['example.com'])
+        module, writes = run_module(monkeypatch, task, routes=[CUSTOM_ROUTE])
+        assert writes[0][2]['domains'] == ['example.com']
+        assert 'network' not in writes[0][2]
+
+    def test_a_domain_route_carries_its_domains_not_its_placeholder_network(self, monkeypatch):
+        route = dict(CUSTOM_ROUTE, network='invalid Prefix', domains=['example.com'],
+                     network_type='Domain')
+        task = dict(BASE_TASK, route_id='route-2', enabled=False)
+        module, writes = run_module(monkeypatch, task, routes=[route])
+        assert writes[0][2]['domains'] == ['example.com']
+        assert 'network' not in writes[0][2]
+
+    def test_a_task_that_states_the_current_values_changes_nothing(self, monkeypatch):
+        task = dict(BASE_TASK, network_id='office', description='keep me', metric=100,
+                    masquerade=False, keep_route=True, enabled=True)
+        module, writes = run_module(monkeypatch, task, routes=[CUSTOM_ROUTE])
+        assert module.exit_kwargs['changed'] is False
+        assert writes == []
+
+    def test_a_task_that_states_only_the_identity_changes_nothing(self, monkeypatch):
+        module, writes = run_module(
+            monkeypatch, dict(BASE_TASK, network_id='office'), routes=[CUSTOM_ROUTE])
+        assert module.exit_kwargs['changed'] is False
+        assert writes == []
+
+    def test_check_mode_sends_nothing(self, monkeypatch):
+        task = dict(BASE_TASK, route_id='route-2', enabled=False)
+        module, writes = run_module(monkeypatch, task, routes=[CUSTOM_ROUTE], check_mode=True)
+        assert module.exit_kwargs['changed'] is True
+        assert writes == []
+
+
+class TestCreateDefaults:
+
+    def test_create_with_only_the_required_options(self, monkeypatch):
+        task = dict(BASE_TASK, network_id='office', network='10.0.0.0/24',
+                    peer_id='peer-1', groups=['g-dist'])
+        module, writes = run_module(monkeypatch, task)
+        assert module.fail_kwargs is None, module.fail_kwargs
+        assert writes == [('POST', '/api/routes', {
+            'network_id': 'office',
+            'network': '10.0.0.0/24',
+            'description': '',
+            'metric': 9999,
+            'masquerade': True,
+            'enabled': True,
+            'groups': ['g-dist'],
+            'keep_route': False,
+            'peer': 'peer-1',
+        })]
+
+    def test_create_sends_stated_values(self, monkeypatch):
+        task = dict(BASE_TASK, network_id='office', network='10.0.0.0/24',
+                    peer_id='peer-1', groups=['g-dist'], description='d', metric=5,
+                    masquerade=False, enabled=False, keep_route=True)
+        module, writes = run_module(monkeypatch, task)
+        body = writes[0][2]
+        assert (body['description'], body['metric'], body['masquerade'],
+                body['enabled'], body['keep_route']) == ('d', 5, False, False, True)
+
+    def test_an_update_stating_empty_groups_is_refused(self, monkeypatch):
+        task = dict(BASE_TASK, route_id='route-2', groups=[])
+        module, writes = run_module(monkeypatch, task, routes=[CUSTOM_ROUTE])
+        assert 'groups must not be empty' in module.fail_kwargs['msg']
+        assert writes == []
+
+    def test_an_update_stating_empty_groups_is_refused_in_check_mode(self, monkeypatch):
+        task = dict(BASE_TASK, route_id='route-2', groups=[])
+        module, writes = run_module(monkeypatch, task, routes=[CUSTOM_ROUTE], check_mode=True)
+        assert 'groups must not be empty' in module.fail_kwargs['msg']
+        assert writes == []
+
+    def test_create_without_groups_is_refused(self, monkeypatch):
+        task = dict(BASE_TASK, network_id='office', network='10.0.0.0/24', peer_id='peer-1')
+        module, writes = run_module(monkeypatch, task)
+        assert 'groups is required' in module.fail_kwargs['msg']
+        assert writes == []
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

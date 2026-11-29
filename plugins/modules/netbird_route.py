@@ -29,6 +29,8 @@ options:
     description:
       - The unique identifier of the route.
       - Required when state is absent or when updating by ID.
+      - An update by route_id may state only the options to change. Every
+        option left out keeps the route's current value.
     type: str
   network_id:
     description:
@@ -37,52 +39,65 @@ options:
   network:
     description:
       - Network CIDR (e.g., "10.0.0.0/24").
+      - When updating a route, an unstated network keeps the route's current network.
     type: str
   description:
     description:
       - Description of the route.
+      - When creating a route, an unstated description is empty. When updating
+        a route, an unstated description keeps the route's current value.
     type: str
-    default: ''
   peer_id:
     description:
       - Peer ID to use as the routing peer.
       - Either peer_id or peer_groups must be specified.
+      - When updating a route, stating neither keeps the route's current routing
+        peer or peer groups. Stating one replaces the other.
     type: str
   peer_groups:
     description:
       - List of peer group IDs to use as routing peers.
       - Either peer_id or peer_groups must be specified.
+      - When updating a route, stating neither keeps the route's current routing
+        peer or peer groups. Stating one replaces the other.
     type: list
     elements: str
   metric:
     description:
       - Route metric/priority (lower is higher priority).
+      - When creating a route, an unstated metric is V(9999). When updating a
+        route, an unstated metric keeps the route's current value.
     type: int
-    default: 9999
   masquerade:
     description:
       - Whether to masquerade (NAT) traffic through the route.
+      - When creating a route, an unstated value is V(true). When updating a
+        route, an unstated value keeps the route's current value.
     type: bool
-    default: true
   enabled:
     description:
       - Whether the route is enabled.
+      - When creating a route, an unstated value is V(true). When updating a
+        route, an unstated value keeps the route's current value.
     type: bool
-    default: true
   groups:
     description:
       - List of group IDs that can access this route.
+      - Required when creating a route, because the API rejects an empty list.
+        When updating a route, an unstated list keeps the route's current groups.
     type: list
     elements: str
-    default: []
   keep_route:
     description:
       - Whether to keep the route when the peer is offline.
+      - When creating a route, an unstated value is V(false). When updating a
+        route, an unstated value keeps the route's current value.
     type: bool
-    default: false
   domains:
     description:
       - List of domains for DNS routing.
+      - When updating a route, an unstated list keeps the route's current
+        domains, or its current network when it has no domains.
     type: list
     elements: str
   access_control_groups:
@@ -278,6 +293,11 @@ def route_needs_update(current, params):
     return False
 
 
+def create_default(value, default):
+    """Return the stated value, or the documented create-time default."""
+    return default if value is None else value
+
+
 def run_module():
     """Main module execution."""
     argument_spec = netbird_argument_spec()
@@ -286,14 +306,14 @@ def run_module():
         route_id=dict(type='str'),
         network_id=dict(type='str'),
         network=dict(type='str'),
-        description=dict(type='str', default=''),
+        description=dict(type='str'),
         peer_id=dict(type='str'),
         peer_groups=dict(type='list', elements='str'),
-        metric=dict(type='int', default=9999),
-        masquerade=dict(type='bool', default=True),
-        enabled=dict(type='bool', default=True),
-        groups=dict(type='list', elements='str', default=[]),
-        keep_route=dict(type='bool', default=False),
+        metric=dict(type='int'),
+        masquerade=dict(type='bool'),
+        enabled=dict(type='bool'),
+        groups=dict(type='list', elements='str'),
+        keep_route=dict(type='bool'),
         domains=dict(type='list', elements='str'),
         access_control_groups=dict(type='list', elements='str'),
         skip_auto_apply=dict(type='bool')
@@ -365,6 +385,35 @@ def run_module():
             if effective_skip_auto_apply is None:
                 effective_skip_auto_apply = existing_route.get('skip_auto_apply')
 
+            # The route PUT replaces the whole route and the API requires a
+            # network or domains, a peer or peer groups, and non-empty groups.
+            # Start from the current route and lay the stated options over it.
+            # The pairs peer/peer_groups and network/domains are mutually
+            # exclusive on the server, so a stated one replaces the other.
+            params = module.params
+            effective_domains = params['domains']
+            effective_network = params['network']
+            if effective_domains is None and effective_network is None:
+                if existing_route.get('domains'):
+                    effective_domains = existing_route['domains']
+                else:
+                    effective_network = existing_route.get('network')
+            effective_peer = params['peer_id']
+            effective_peer_groups = params['peer_groups']
+            if effective_peer is None and effective_peer_groups is None:
+                if existing_route.get('peer'):
+                    effective_peer = existing_route['peer']
+                else:
+                    effective_peer_groups = extract_ids(existing_route.get('peer_groups') or [])
+            effective_groups = params['groups']
+            if effective_groups is None:
+                effective_groups = extract_ids(existing_route.get('groups') or [])
+            if not effective_groups:
+                module.fail_json(msg="groups must not be empty; the API requires at least one group on a route")
+            effective = {}
+            for key in ('description', 'metric', 'masquerade', 'enabled', 'keep_route'):
+                effective[key] = params[key] if params[key] is not None else existing_route.get(key)
+
             # Check if update is needed
             update_params = {
                 'network': module.params['network'],
@@ -385,17 +434,17 @@ def run_module():
                 if not module.check_mode:
                     route, _unused = api.update_route(
                         existing_route['id'],
-                        network_id=network_id,
-                        network=module.params['network'],
-                        description=module.params['description'],
-                        peer_id=module.params['peer_id'],
-                        peer_groups=module.params['peer_groups'],
-                        metric=module.params['metric'],
-                        masquerade=module.params['masquerade'],
-                        enabled=module.params['enabled'],
-                        groups=module.params['groups'],
-                        keep_route=module.params['keep_route'],
-                        domains=module.params['domains'],
+                        network_id=network_id or existing_route.get('network_id'),
+                        network=effective_network,
+                        description=effective['description'],
+                        peer_id=effective_peer,
+                        peer_groups=effective_peer_groups,
+                        metric=effective['metric'],
+                        masquerade=effective['masquerade'],
+                        enabled=effective['enabled'],
+                        groups=effective_groups,
+                        keep_route=effective['keep_route'],
+                        domains=effective_domains,
                         access_control_groups=effective_acl_groups,
                         skip_auto_apply=effective_skip_auto_apply
                     )
@@ -414,18 +463,21 @@ def run_module():
             if not module.params['peer_id'] and not module.params['peer_groups']:
                 module.fail_json(msg="Either peer_id or peer_groups is required when creating a new route")
 
+            if not module.params['groups']:
+                module.fail_json(msg="groups is required when creating a new route")
+
             if not module.check_mode:
                 route, _unused = api.create_route(
                     network_id=network_id,
                     network=module.params['network'],
-                    description=module.params['description'],
+                    description=create_default(module.params['description'], ''),
                     peer_id=module.params['peer_id'],
                     peer_groups=module.params['peer_groups'],
-                    metric=module.params['metric'],
-                    masquerade=module.params['masquerade'],
-                    enabled=module.params['enabled'],
+                    metric=create_default(module.params['metric'], 9999),
+                    masquerade=create_default(module.params['masquerade'], True),
+                    enabled=create_default(module.params['enabled'], True),
                     groups=module.params['groups'],
-                    keep_route=module.params['keep_route'],
+                    keep_route=create_default(module.params['keep_route'], False),
                     domains=module.params['domains'],
                     access_control_groups=module.params['access_control_groups'],
                     skip_auto_apply=module.params['skip_auto_apply']
