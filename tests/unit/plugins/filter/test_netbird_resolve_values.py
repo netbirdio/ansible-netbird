@@ -64,6 +64,8 @@ def test_ports_written_any_way_the_module_accepts_pass(ports):
     ('443.5', '443.5'),
     ('-443', '-443'),
     (True, True),
+    ('\u00b2', '\u00b2'),      # superscript two: a digit, not a decimal
+    ('\u0663', '\u0663'),      # Arabic-Indic three: int() reads it, the API does not
 ])
 def test_an_invalid_port_is_reported_by_rule_name(ports, bad):
     problems = netbird_value_problems(_policy(ports))

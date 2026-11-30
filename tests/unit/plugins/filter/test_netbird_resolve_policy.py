@@ -201,3 +201,18 @@ class TestAuthorizedGroups:
         assert 'more than once' in str(error.value)
         with pytest.raises(AnsibleFilterError):
             netbird_missing_refs([policy], 'policy', group_ids=GROUP_IDS)
+
+    def test_a_key_that_is_one_groups_name_and_anothers_id_is_refused(self):
+        # 'grp-dev-001' is the ID of 'developers' and the name of another group.
+        group_ids = dict(GROUP_IDS, **{'grp-dev-001': 'grp-other'})
+        policy = self.policy({'grp-dev-001': ['root']})
+        with pytest.raises(AnsibleFilterError) as error:
+            resolve_one(policy, group_ids=group_ids)
+        assert 'the name of one group and the ID of another' in str(error.value)
+        with pytest.raises(AnsibleFilterError):
+            netbird_missing_refs([policy], 'policy', group_ids=group_ids)
+
+    def test_a_group_named_like_its_own_id_is_fine(self):
+        group_ids = dict(GROUP_IDS, **{'grp-self': 'grp-self'})
+        rule = resolve_one(self.policy({'grp-self': ['root']}), group_ids=group_ids)['rules'][0]
+        assert rule['authorized_groups'] == {'grp-self': ['root']}

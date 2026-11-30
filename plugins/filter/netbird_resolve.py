@@ -166,7 +166,17 @@ def _resolve_policy(policy, group_ids, posture_check_ids, peer_ids=None, missing
             # log in as. Its keys are group references like sources.
             if isinstance(rule.get('authorized_groups'), dict):
                 authorized = {}
+                group_id_values = set(group_ids.values())
                 for group, users in rule['authorized_groups'].items():
+                    # A key that is one group's name and another group's ID
+                    # cannot be told apart, and guessing would give the users
+                    # access through the wrong group.
+                    if group in group_ids and group in group_id_values and group_ids[group] != group:
+                        raise AnsibleFilterError(
+                            "policy '%s' rule '%s' authorized_groups: '%s' is the "
+                            "name of one group and the ID of another, so it does "
+                            "not say which group is meant. Rename the group "
+                            "called '%s'." % (policy_name, rule_name, group, group))
                     resolved = _resolve_names(
                         [group],
                         group_ids,
@@ -518,7 +528,7 @@ def netbird_value_problems(policies, setup_keys=None):
                 # netbird_policy sends the port as text, so the text has to
                 # be a whole number: 443.5 is not a port although int() reads it.
                 text = '' if isinstance(port, (dict, bool)) else str(port).strip()
-                pv = int(text) if text.isdigit() else None
+                pv = int(text) if text.isascii() and text.isdecimal() else None
                 if pv is None or not (1 <= pv <= 65535):
                     problems.append(
                         "policy '%s' rule '%s': port %r is not an integer in 1-65535"
