@@ -42,8 +42,10 @@ options:
     type: str
   expires_in:
     description:
-      - Token expiration time in days.
-      - If not specified, uses the default expiration.
+      - Token expiration time in days, from 1 to 365.
+      - Required when creating a token. The API has no default expiration.
+      - Not used when a token with this name already exists, because a token
+        cannot be changed.
     type: int
 extends_documentation_fragment:
   - community.ansible_netbird.netbird
@@ -203,7 +205,14 @@ def run_module():
             result['token'] = existing_token
             result['msg'] = 'Token already exists'
         else:
-            # Create new token
+            # Create new token. The API rejects one without an expiration.
+            if expires_in is None:
+                module.fail_json(
+                    msg="expires_in is required when creating a token "
+                        "(1 to 365 days)")
+            if not 1 <= expires_in <= 365:
+                module.fail_json(
+                    msg="expires_in must be between 1 and 365 days, got %d" % expires_in)
             if not module.check_mode:
                 token, _unused = api.create_token(
                     user_id,

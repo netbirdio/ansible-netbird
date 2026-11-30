@@ -313,7 +313,9 @@ def build_rule_data(rule):
     if rule.get('protocol') is not None:
         rule_data['protocol'] = rule['protocol']
     if rule.get('ports') is not None:
-        rule_data['ports'] = rule['ports']
+        # A comma-separated string is split by Ansible without trimming.
+        rule_data['ports'] = [
+            port.strip() if isinstance(port, str) else port for port in rule['ports']]
     if rule.get('port_ranges') is not None:
         rule_data['port_ranges'] = rule['port_ranges']
     if rule.get('destination_resource') is not None:

@@ -455,6 +455,21 @@ def _as_port_int(value):
         return None
 
 
+def _port_list(value):
+    """Read a rule's ``ports`` the way ``netbird_policy`` does.
+
+    The option is a list of strings, so Ansible turns a single number into a
+    one-item list and splits a string on commas.
+    """
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    if isinstance(value, str):
+        return [part.strip() for part in value.split(',')]
+    return [value]
+
+
 def netbird_value_problems(policies, setup_keys=None):
     """Collect structurally-invalid field VALUES without raising.
 
@@ -479,8 +494,8 @@ def netbird_value_problems(policies, setup_keys=None):
             if not isinstance(rule, dict):
                 continue
             rname = rule.get('name', '<unnamed>')
-            for port in rule.get('ports') or []:
-                pv = _as_port_int(port)
+            for port in _port_list(rule.get('ports')):
+                pv = None if isinstance(port, (dict, bool)) else _as_port_int(port)
                 if pv is None or not (1 <= pv <= 65535):
                     problems.append(
                         "policy '%s' rule '%s': port %r is not an integer in 1-65535"

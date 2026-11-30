@@ -252,7 +252,8 @@ class TestPolicyChanges:
 class TestConfigValuesAsAnApplyReadsThem:
     """A config is plain YAML; the preview reads a value the way the module's
     argument parsing does (a list option takes a comma-separated string or a
-    single number, and does not trim spaces)."""
+    single number), with the spaces around a port removed as the module
+    removes them."""
 
     def test_one_port_written_as_a_string(self):
         current = dict(API_RULE, ports=['443'])
@@ -264,10 +265,9 @@ class TestConfigValuesAsAnApplyReadsThem:
         rule = dict(CONFIG_RULE, ports='443,80')
         assert diff(config_policy([rule]), api_policy())['unchanged'] == ['web-access']
 
-    def test_a_space_after_the_comma_is_kept_as_the_module_keeps_it(self):
+    def test_a_space_after_the_comma_is_not_a_change(self):
         rule = dict(CONFIG_RULE, ports='443, 80')
-        assert changes(config_policy([rule]), api_policy()) == [
-            'rule[web]: ports: 443, 80 \u2192  80, 443']
+        assert diff(config_policy([rule]), api_policy())['unchanged'] == ['web-access']
 
     def test_a_port_written_as_a_number(self):
         current = dict(API_RULE, ports=['443'])

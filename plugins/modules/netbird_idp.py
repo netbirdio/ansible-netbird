@@ -39,9 +39,11 @@ options:
   type:
     description:
       - The type of identity provider.
-      - Required when creating a new identity provider.
+      - Required when creating a new identity provider. The type of an
+        existing identity provider cannot be changed.
+      - V(adfs) was added in community.ansible_netbird 1.6.0.
     type: str
-    choices: ['entra', 'google', 'microsoft', 'oidc', 'okta', 'pocketid', 'zitadel']
+    choices: ['adfs', 'entra', 'google', 'microsoft', 'oidc', 'okta', 'pocketid', 'zitadel']
   issuer:
     description:
       - The OIDC issuer URL for the identity provider.
@@ -56,8 +58,24 @@ options:
     description:
       - The OIDC client secret for the identity provider.
       - Required when creating a new identity provider.
-      - This value is write-only and never returned by the API.
+      - This value is write-only and never returned by the API, so the module
+        cannot tell whether it has changed. See O(update_client_secret) for
+        when it is sent to an existing identity provider.
+      - When an update leaves it out, the stored secret is kept.
     type: str
+  update_client_secret:
+    description:
+      - When O(client_secret) is sent to an identity provider that already
+        exists.
+      - V(on_change) sends it only together with a change to another option,
+        so a task that carries the secret stays idempotent. A task that
+        changes nothing else does not replace the stored secret.
+      - V(always) sends it on every run and reports a change every time. Use
+        it to replace the secret.
+    type: str
+    choices: ['on_change', 'always']
+    default: on_change
+    version_added: "1.6.0"
 extends_documentation_fragment:
   - community.ansible_netbird.netbird
 attributes:
@@ -177,10 +195,13 @@ def run_module():
         state=dict(type='str', choices=['present', 'absent'], default='present'),
         idp_id=dict(type='str'),
         name=dict(type='str'),
-        type=dict(type='str', choices=['entra', 'google', 'microsoft', 'oidc', 'okta', 'pocketid', 'zitadel']),
+        type=dict(type='str', choices=['adfs', 'entra', 'google', 'microsoft', 'oidc', 'okta', 'pocketid', 'zitadel']),
         issuer=dict(type='str'),
         client_id=dict(type='str'),
-        client_secret=dict(type='str', no_log=True)
+        client_secret=dict(type='str', no_log=True),
+        # no_log=False: this names a behaviour; it is not the secret.
+        update_client_secret=dict(type='str', choices=['on_change', 'always'],
+                                  default='on_change', no_log=False)
     )
 
     module = AnsibleModule(
@@ -245,14 +266,28 @@ def run_module():
                 'client_id': client_id
             }
 
-            if idp_needs_update(existing_idp, desired):
+            # The API does not let an identity provider change type.
+            if idp_type is not None and existing_idp.get('type') != idp_type:
+                module.fail_json(msg=(
+                    "identity provider '%s' has type '%s', and the type of an "
+                    "existing identity provider cannot be changed to '%s'. "
+                    "Delete it and create it again with the new type."
+                    % (existing_idp.get('name'), existing_idp.get('type'), idp_type)))
+
+            replace_secret = (client_secret is not None
+                              and module.params['update_client_secret'] == 'always')
+
+            if idp_needs_update(existing_idp, desired) or replace_secret:
                 if not module.check_mode:
+                    # The API requires name, type and client_id on every
+                    # update (and issuer for most types), so an option the
+                    # task does not state is sent with its current value.
                     idp, _unused = api.update_identity_provider(
                         existing_idp['id'],
-                        name=name,
-                        idp_type=idp_type,
-                        issuer=issuer,
-                        client_id=client_id,
+                        name=name if name is not None else existing_idp.get('name'),
+                        idp_type=idp_type if idp_type is not None else existing_idp.get('type'),
+                        issuer=issuer if issuer is not None else existing_idp.get('issuer'),
+                        client_id=client_id if client_id is not None else existing_idp.get('client_id'),
                         client_secret=client_secret
                     )
                     result['identity_provider'] = idp

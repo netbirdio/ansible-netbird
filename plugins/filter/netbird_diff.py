@@ -396,8 +396,8 @@ def _desired_rule(rule, group_ids, peer_ids):
     """A config rule as ``netbird_policy`` receives it from the configure role.
 
     The role resolves group and peer names to IDs and drops empty group lists
-    before the module runs, and the module's argument parsing turns ports into
-    strings and port range bounds into numbers. A name that does not resolve
+    before the module runs, and the module turns ports into trimmed strings
+    and port range bounds into numbers. A name that does not resolve
     is kept, so it reads as a change.
     """
     result = dict((k, v) for k, v in rule.items() if v is not None)
@@ -420,7 +420,7 @@ def _desired_rule(rule, group_ids, peer_ids):
             ports = ports.split(',')
         elif not isinstance(ports, list):
             ports = [ports]
-        result['ports'] = [str(port) for port in ports]
+        result['ports'] = [str(port).strip() for port in ports]
     if isinstance(result.get('port_ranges'), list):
         ranges = []
         for port_range in result['port_ranges']:
