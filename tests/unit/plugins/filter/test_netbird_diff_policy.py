@@ -148,6 +148,15 @@ class TestUnchanged:
         result = diff(config_policy([rule]), api_policy([current]))
         assert result['unchanged'] == ['web-access']
 
+    def test_ssh_authorized_groups_keyed_by_group_name(self):
+        current = dict(API_RULE, protocol='netbird-ssh', ports=[],
+                       authorized_groups={'g-devs': ['root']})
+        rule = dict(CONFIG_RULE, protocol='netbird-ssh',
+                    authorized_groups={'devs': ['root']})
+        del rule['ports']
+        result = diff(config_policy([rule]), api_policy([current]))
+        assert result['unchanged'] == ['web-access']
+
     def test_ssh_authorized_groups_left_out_of_the_config_are_kept(self):
         current = dict(API_RULE, protocol='netbird-ssh', ports=[],
                        authorized_groups={'g-devs': ['root']})

@@ -148,3 +148,56 @@ class TestGroupTargetedRules:
         }
         missing = netbird_missing_refs([policy], 'policy', group_ids=GROUP_IDS)
         assert [m['name'] for m in missing] == ['no-such-group']
+
+
+class TestAuthorizedGroups:
+    """The keys of a netbird-ssh rule's authorized_groups are group references."""
+
+    def policy(self, authorized_groups):
+        return {
+            'name': 'ssh',
+            'rules': [{
+                'name': 'r1',
+                'sources': ['developers'],
+                'destinations': ['All'],
+                'protocol': 'netbird-ssh',
+                'authorized_groups': authorized_groups,
+            }],
+        }
+
+    def test_group_names_become_ids(self):
+        rule = resolve_one(self.policy({'developers': ['root', 'deploy']}))['rules'][0]
+        assert rule['authorized_groups'] == {'grp-dev-001': ['root', 'deploy']}
+
+    def test_a_group_id_passes_through(self):
+        rule = resolve_one(self.policy({'grp-dev-001': ['root']}))['rules'][0]
+        assert rule['authorized_groups'] == {'grp-dev-001': ['root']}
+
+    def test_an_empty_map_stays_empty(self):
+        rule = resolve_one(self.policy({}))['rules'][0]
+        assert rule['authorized_groups'] == {}
+
+    def test_a_rule_without_the_option_gets_none(self):
+        policy = self.policy({})
+        del policy['rules'][0]['authorized_groups']
+        assert 'authorized_groups' not in resolve_one(policy)['rules'][0]
+
+    def test_an_unknown_group_name_raises(self):
+        with pytest.raises(AnsibleFilterError) as error:
+            resolve_one(self.policy({'no-such-group': ['root']}))
+        assert "policy 'ssh' rule 'r1' authorized_groups" in str(error.value)
+
+    def test_an_unknown_group_name_is_collected_by_missing_refs(self):
+        missing = netbird_missing_refs(
+            [self.policy({'no-such-group': ['root']})], 'policy', group_ids=GROUP_IDS)
+        assert missing == [{
+            'kind': 'group', 'name': 'no-such-group',
+            'context': "policy 'ssh' rule 'r1' authorized_groups"}]
+
+    def test_one_group_keyed_by_name_and_by_id_is_refused(self):
+        policy = self.policy({'developers': ['root'], 'grp-dev-001': ['deploy']})
+        with pytest.raises(AnsibleFilterError) as error:
+            resolve_one(policy)
+        assert 'more than once' in str(error.value)
+        with pytest.raises(AnsibleFilterError):
+            netbird_missing_refs([policy], 'policy', group_ids=GROUP_IDS)

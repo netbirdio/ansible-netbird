@@ -5,6 +5,7 @@
 # Exported from {{ netbird_api_url }} on {{ ansible_date_time.date }}
 #
 # Use plain group and posture check names — the playbook resolves them to IDs.
+# That includes the group names that key a netbird-ssh rule's authorized_groups.
 #
 # Total: {{ policies_data.data | length }} policies
 #
@@ -88,6 +89,15 @@ netbird_policies:
 {% endfor %}
 {% endif %}
         action: "{{ rule.action | default('accept') }}"
+{% if rule.authorized_groups is defined and rule.authorized_groups is mapping and rule.authorized_groups | length > 0 %}
+        authorized_groups:
+{# A group name that more than one group has cannot key the map, so such a group keeps its ID. #}
+{% for group_id, users in rule.authorized_groups | dictsort %}
+{% set _group_name = group_id_map[group_id] | default(group_id) %}
+{% set _group_key = _group_name if (group_id_map.values() | select('equalto', _group_name) | list | length) == 1 else group_id %}
+          {{ _group_key | to_json }}: {{ users | default([], true) | to_json }}
+{% endfor %}
+{% endif %}
 {% endfor %}
 {% endif %}
     state: present

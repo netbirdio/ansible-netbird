@@ -44,6 +44,15 @@ class TestAnProviderDispatch:
         assert result['changed'] == {}
         assert 'my-provider' in result['unchanged']
 
+    def test_update_api_key_is_not_a_provider_field(self):
+        current = {'my-provider': {
+            'id': 'p-1', 'name': 'my-provider', 'provider_id': 'openai'}}
+        desired = [{'name': 'my-provider', 'catalog_provider_id': 'openai',
+                    'api_key': 'secret', 'update_api_key': 'on_create'}]
+        result = netbird_diff(desired, current, 'an_provider')
+        assert result['changed'] == {}
+        assert result['unchanged'] == ['my-provider']
+
     def test_api_key_is_excluded_from_comparison(self):
         current = {'my-provider': {
             'id': 'p-1', 'name': 'my-provider',

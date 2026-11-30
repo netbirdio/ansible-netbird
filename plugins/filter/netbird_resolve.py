@@ -162,6 +162,26 @@ def _resolve_policy(policy, group_ids, posture_check_ids, peer_ids=None, missing
                     context="policy '%s' rule '%s' destination_resource" % (policy_name, rule_name),
                     missing=missing,
                 )
+            # authorized_groups maps a user group to the local users it may
+            # log in as. Its keys are group references like sources.
+            if isinstance(rule.get('authorized_groups'), dict):
+                authorized = {}
+                for group, users in rule['authorized_groups'].items():
+                    resolved = _resolve_names(
+                        [group],
+                        group_ids,
+                        kind='group',
+                        context="policy '%s' rule '%s' authorized_groups" % (policy_name, rule_name),
+                        missing=missing,
+                    )
+                    key = resolved[0] if resolved else group
+                    if key in authorized:
+                        raise AnsibleFilterError(
+                            "policy '%s' rule '%s' authorized_groups names the "
+                            "group '%s' more than once (by name and by ID). "
+                            "Keep one entry for it." % (policy_name, rule_name, group))
+                    authorized[key] = users
+                resolved_rule['authorized_groups'] = authorized
             resolved_rules.append(resolved_rule)
         result['rules'] = resolved_rules
 

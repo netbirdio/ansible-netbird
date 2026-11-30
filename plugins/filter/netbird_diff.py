@@ -23,7 +23,7 @@ _SERVICE_SKIP = frozenset((
 ))
 
 _AN_SKIP = frozenset(('id', 'created_at', 'updated_at', 'state'))
-_AN_PROVIDER_SKIP = frozenset(('id', 'api_key', 'created_at', 'updated_at', 'state'))
+_AN_PROVIDER_SKIP = frozenset(('id', 'api_key', 'update_api_key', 'created_at', 'updated_at', 'state'))
 _TARGET_OPTIONS = ('direct_upstream', 'skip_tls_verify', 'path_rewrite',
                    'proxy_protocol')
 _TARGET_BOOL_OPTIONS = frozenset(('direct_upstream', 'skip_tls_verify',
@@ -436,6 +436,11 @@ def _desired_rule(rule, group_ids, peer_ids):
     for field in ('source_resource', 'destination_resource'):
         if field in result:
             result[field] = _resolve_peer_resource(result[field], peer_ids)
+    if isinstance(result.get('authorized_groups'), dict):
+        groups = list(result['authorized_groups'])
+        result['authorized_groups'] = dict(zip(
+            _resolve_group_list(groups, group_ids),
+            (result['authorized_groups'][group] for group in groups)))
     return result
 
 

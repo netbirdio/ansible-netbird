@@ -836,6 +836,7 @@
         catalog_provider_id: "{{ item.catalog_provider_id | default(omit) }}"
         upstream_url: "{{ item.upstream_url | default(omit) }}"
         api_key: "{{ item.api_key | default(omit) }}"
+        update_api_key: "{{ item.update_api_key | default(omit) }}"
         models: "{{ item.models | default(omit) }}"
         extra_values: "{{ item.extra_values | default(omit) }}"
         identity_header_user_id: "{{ item.identity_header_user_id | default(omit) }}"
