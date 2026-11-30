@@ -276,6 +276,7 @@ from ansible_collections.community.ansible_netbird.plugins.module_utils.netbird_
     netbird_argument_spec
 )
 from ansible_collections.community.ansible_netbird.plugins.module_utils.netbird_policy_rules import (
+    carry_over_authorized_groups,
     normalize_rule,
 )
 
@@ -323,32 +324,6 @@ def build_rules_data(rules):
     if rules is None:
         return None
     return [build_rule_data(rule) for rule in rules]
-
-
-def carry_over_authorized_groups(desired_rules, current_rules):
-    """Keep ``authorized_groups`` on netbird-ssh rules that do not state it.
-
-    The API replaces a policy's rules on PUT, so a rule sent without
-    ``authorized_groups`` loses it. Each desired rule is paired with the
-    existing rule of the same name (the n-th rule of a name with the n-th
-    existing rule of that name) and takes its value when it states none.
-    A rule without a name pairs with an existing unnamed rule.
-    """
-    if not desired_rules:
-        return desired_rules
-    by_name = {}
-    for rule in current_rules or []:
-        by_name.setdefault(rule.get('name') or '', []).append(rule)
-    for rule in desired_rules:
-        candidates = by_name.get(rule.get('name') or '')
-        if not candidates:
-            continue
-        current = candidates.pop(0)
-        if 'authorized_groups' in rule or rule.get('protocol') != 'netbird-ssh':
-            continue
-        if current.get('authorized_groups'):
-            rule['authorized_groups'] = current['authorized_groups']
-    return desired_rules
 
 
 def rules_need_update(current_rules, desired_rules):

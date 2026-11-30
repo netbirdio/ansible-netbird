@@ -245,11 +245,24 @@ class TestPolicyChanges:
 
 
 class TestConfigValuesAsAnApplyReadsThem:
-    """A config is plain YAML; the preview reads it the way the apply does."""
+    """A config is plain YAML; the preview reads a value the way the module's
+    argument parsing does (a list option takes a comma-separated string or a
+    single number, and does not trim spaces)."""
 
-    def test_ports_written_as_one_string(self):
-        rule = dict(CONFIG_RULE, ports='443, 80')
+    def test_one_port_written_as_a_string(self):
+        current = dict(API_RULE, ports=['443'])
+        rule = dict(CONFIG_RULE, ports='443')
+        result = diff(config_policy([rule]), api_policy([current]))
+        assert result['unchanged'] == ['web-access']
+
+    def test_ports_written_as_a_comma_separated_string(self):
+        rule = dict(CONFIG_RULE, ports='443,80')
         assert diff(config_policy([rule]), api_policy())['unchanged'] == ['web-access']
+
+    def test_a_space_after_the_comma_is_kept_as_the_module_keeps_it(self):
+        rule = dict(CONFIG_RULE, ports='443, 80')
+        assert changes(config_policy([rule]), api_policy()) == [
+            'rule[web]: ports: 443, 80 \u2192  80, 443']
 
     def test_a_port_written_as_a_number(self):
         current = dict(API_RULE, ports=['443'])
@@ -279,6 +292,50 @@ class TestConfigValuesAsAnApplyReadsThem:
             'rule[web]: authorized_groups changed',
             'rule[web]: name: web \u2192 website',
         ]
+
+
+class TestSshGroupsAcrossSeveralRules:
+    """authorized_groups are kept by rule name, whatever order the rules sort in."""
+
+    def ssh(self, name, users=None, api=False):
+        if api:
+            rule = dict(API_RULE, name=name, protocol='netbird-ssh', ports=[])
+        else:
+            rule = dict(CONFIG_RULE, name=name, protocol='netbird-ssh')
+            del rule['ports']
+        if users is not None:
+            rule['authorized_groups'] = {'g-devs': users}
+        return rule
+
+    def test_an_unchanged_rule_keeps_its_groups_when_another_is_renamed(self):
+        current = [self.ssh('a', ['root'], api=True), self.ssh('b', ['deploy'], api=True)]
+        desired = [self.ssh('z'), self.ssh('b')]
+        lines = changes(config_policy(desired), api_policy(current))
+        # Sorted, a pairs with b and b with z. Rule b keeps ['deploy'] by name;
+        # rule z states nothing and has no rule of its name to keep groups from.
+        assert lines == [
+            'rule[a]: authorized_groups changed',
+            'rule[a]: name: a \u2192 b',
+            'rule[b]: authorized_groups changed',
+            'rule[b]: name: b \u2192 z',
+        ]
+
+    def test_groups_are_kept_by_name_not_by_sorted_position(self):
+        current = [self.ssh('a', ['root'], api=True), self.ssh('b', ['root'], api=True)]
+        desired = [self.ssh('z'), self.ssh('b')]
+        # Rule b keeps ['root'] by name, which equals what rule a (its sorted
+        # partner) has, so only the pair holding z reports the groups.
+        assert changes(config_policy(desired), api_policy(current)) == [
+            'rule[a]: name: a \u2192 b',
+            'rule[b]: authorized_groups changed',
+            'rule[b]: name: b \u2192 z',
+        ]
+
+    def test_two_unchanged_rules_keep_their_own_groups(self):
+        current = [self.ssh('a', ['root'], api=True), self.ssh('b', ['deploy'], api=True)]
+        desired = [self.ssh('b'), self.ssh('a')]
+        result = diff(config_policy(desired), api_policy(current))
+        assert result['unchanged'] == ['web-access']
 
 
 class TestAddedAndRemoved:

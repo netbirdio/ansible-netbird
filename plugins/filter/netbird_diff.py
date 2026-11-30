@@ -13,6 +13,7 @@ from ansible_collections.community.ansible_netbird.plugins.module_utils.netbird_
     extract_ids as _extract_ids,
 )
 from ansible_collections.community.ansible_netbird.plugins.module_utils.netbird_policy_rules import (
+    carry_over_authorized_groups as _carry_over_authorized_groups,
     normalize_rule as _normalize_rule,
 )
 
@@ -406,10 +407,12 @@ def _desired_rule(rule, group_ids, peer_ids):
     if 'name' in result:
         result['name'] = str(result['name'])
     if 'ports' in result:
-        # A list option takes a comma-separated string or a single number too.
+        # A list option takes a comma-separated string or a single number
+        # too. The string is split as the argument parsing splits it, without
+        # trimming spaces.
         ports = result['ports']
         if isinstance(ports, str):
-            ports = [port.strip() for port in ports.split(',')]
+            ports = ports.split(',')
         elif not isinstance(ports, list):
             ports = [ports]
         result['ports'] = [str(port) for port in ports]
@@ -443,16 +446,14 @@ def _compare_rules(current_rules, desired_rules, group_ids, peer_ids):
     if len(current_rules) != len(desired_rules):
         return ['rules: {0} \u2192 {1}'.format(len(current_rules), len(desired_rules))]
 
+    # The module keeps a netbird-ssh rule's authorized_groups when the config
+    # does not state them, taking them from the existing rule of the same name.
+    desired_rules = _carry_over_authorized_groups(desired_rules, current_rules)
+
     diffs = []
     pairs = zip(sorted(current_rules, key=lambda r: r.get('name') or ''),
                 sorted(desired_rules, key=lambda r: r.get('name') or ''))
     for current, desired in pairs:
-        # The module keeps a netbird-ssh rule's authorized_groups when the
-        # config does not state them, but only for a rule of the same name.
-        if ('authorized_groups' not in desired and desired.get('protocol') == 'netbird-ssh'
-                and (current.get('name') or '') == (desired.get('name') or '')
-                and current.get('authorized_groups')):
-            desired = dict(desired, authorized_groups=current['authorized_groups'])
         cur = _normalize_rule(current)
         des = _normalize_rule(desired)
         label = cur['name'] or des['name']
