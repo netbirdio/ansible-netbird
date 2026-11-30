@@ -44,11 +44,14 @@ options:
   description:
     description:
       - Description of the nameserver group.
+      - When creating a nameserver group, an unstated description is empty.
+        When updating one, an unstated description keeps its current value.
     type: str
-    default: ''
   nameservers:
     description:
       - List of nameserver objects.
+      - Required when creating a nameserver group. When updating one, leaving
+        this out keeps its current nameservers.
     type: list
     elements: dict
     suboptions:
@@ -71,30 +74,37 @@ options:
   groups:
     description:
       - List of group IDs that should use this nameserver group.
+      - When creating a nameserver group, an unstated list is empty. When
+        updating one, an unstated list keeps its current groups. State an
+        empty list to remove them all.
     type: list
     elements: str
-    default: []
   domains:
     description:
       - List of domains for the nameserver group.
+      - When creating a nameserver group, an unstated list is empty. When
+        updating one, an unstated list keeps its current domains. State an
+        empty list to remove them all.
     type: list
     elements: str
-    default: []
   enabled:
     description:
       - Whether the nameserver group is enabled.
+      - When creating a nameserver group, defaults to V(true). When updating
+        one, an unstated value keeps its current value.
     type: bool
-    default: true
   primary:
     description:
       - Whether this is a primary nameserver group.
+      - When creating a nameserver group, defaults to V(false). When updating
+        one, an unstated value keeps its current value.
     type: bool
-    default: false
   search_domains_enabled:
     description:
       - Whether search domains are enabled.
+      - When creating a nameserver group, defaults to V(true). When updating
+        one, an unstated value keeps its current value.
     type: bool
-    default: true
   disabled_management_groups:
     description:
       - List of group IDs to disable DNS management for.
@@ -311,7 +321,7 @@ def run_module():
         resource_type=dict(type='str', choices=['settings', 'nameserver_group'], default='nameserver_group'),
         nsgroup_id=dict(type='str'),
         name=dict(type='str'),
-        description=dict(type='str', default=''),
+        description=dict(type='str'),
         nameservers=dict(
             type='list',
             elements='dict',
@@ -321,11 +331,11 @@ def run_module():
                 port=dict(type='int', default=53),
             ),
         ),
-        groups=dict(type='list', elements='str', default=[]),
-        domains=dict(type='list', elements='str', default=[]),
-        enabled=dict(type='bool', default=True),
-        primary=dict(type='bool', default=False),
-        search_domains_enabled=dict(type='bool', default=True),
+        groups=dict(type='list', elements='str'),
+        domains=dict(type='list', elements='str'),
+        enabled=dict(type='bool'),
+        primary=dict(type='bool'),
+        search_domains_enabled=dict(type='bool'),
         disabled_management_groups=dict(type='list', elements='str')
     )
 
@@ -401,14 +411,27 @@ def run_module():
 
         # state == 'present'
         if existing_group:
-            # Coerce null-valued list fields to []. The NetBird dashboard crashes
-            # when a nameserver group's domains/groups is null (the backend
-            # installer can seed it that way), so the apply cycle must heal
-            # pre-existing null state rather than preserve it. Done at the
-            # module layer so that module_utils.netbird_api stays a pure
-            # partial-update HTTP primitive.
-            desired_domains = module.params['domains'] if module.params['domains'] is not None else []
-            desired_groups = module.params['groups'] if module.params['groups'] is not None else []
+            # The PUT replaces the nameserver group, so an option the task
+            # does not state carries the group's current value.
+            #
+            # A null domains/groups list becomes []. The NetBird dashboard
+            # crashes when either is null (the backend installer can seed it
+            # that way), so the apply cycle must heal pre-existing null state
+            # rather than preserve it: nsgroup_needs_update() reports a null
+            # list as a change. Done at the module layer so that
+            # module_utils.netbird_api stays a pure partial-update HTTP
+            # primitive.
+            def stated_or_current(option):
+                if module.params[option] is not None:
+                    return module.params[option]
+                return existing_group.get(option)
+
+            desired_domains = module.params['domains']
+            if desired_domains is None:
+                desired_domains = existing_group.get('domains') or []
+            desired_groups = module.params['groups']
+            if desired_groups is None:
+                desired_groups = extract_ids(existing_group.get('groups') or [])
 
             # Check if update is needed
             update_params = {
@@ -424,16 +447,19 @@ def run_module():
 
             if nsgroup_needs_update(existing_group, update_params):
                 if not module.check_mode:
+                    description = module.params['description']
+                    if description is None:
+                        description = existing_group.get('description') or ''
                     group, _unused = api.update_nameserver_group(
                         existing_group['id'],
-                        name=name,
-                        nameservers=module.params['nameservers'],
-                        description=module.params['description'],
+                        name=name if name is not None else existing_group.get('name'),
+                        nameservers=stated_or_current('nameservers'),
+                        description=description,
                         groups=desired_groups,
                         domains=desired_domains,
-                        enabled=module.params['enabled'],
-                        primary=module.params['primary'],
-                        search_domains_enabled=module.params['search_domains_enabled']
+                        enabled=stated_or_current('enabled'),
+                        primary=stated_or_current('primary'),
+                        search_domains_enabled=stated_or_current('search_domains_enabled')
                     )
                     result['nameserver_group'] = group
                 else:
@@ -452,12 +478,12 @@ def run_module():
                 group, _unused = api.create_nameserver_group(
                     name=name,
                     nameservers=module.params['nameservers'],
-                    description=module.params['description'],
-                    groups=module.params['groups'],
-                    domains=module.params['domains'],
-                    enabled=module.params['enabled'],
-                    primary=module.params['primary'],
-                    search_domains_enabled=module.params['search_domains_enabled']
+                    description=module.params['description'] or '',
+                    groups=module.params['groups'] or [],
+                    domains=module.params['domains'] or [],
+                    enabled=module.params['enabled'] is not False,
+                    primary=bool(module.params['primary']),
+                    search_domains_enabled=module.params['search_domains_enabled'] is not False
                 )
                 result['nameserver_group'] = group
             result['changed'] = True

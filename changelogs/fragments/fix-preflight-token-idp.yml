@@ -1,0 +1,24 @@
+bugfixes:
+  - configure role - the pre-flight check failed with a ``TypeError`` when a policy rule's ``ports`` was a single
+    number, and read a comma-separated string one character at a time. ``ports`` is now read the way
+    ``netbird_policy`` reads it, so ``443``, ``"443"`` and ``"443,80"`` pass, and an invalid port is reported by
+    rule name (https://github.com/netbirdio/ansible-netbird/issues/112).
+  - netbird_policy - spaces around the ports in a comma-separated ``ports`` string are removed
+    (https://github.com/netbirdio/ansible-netbird/issues/112).
+  - netbird_token - creating a token without ``expires_in`` sent a request the API rejects. The module now fails
+    with a message that names the option and the 1 to 365 day range, and a value outside the range fails before the
+    token is created. The documentation no longer promises a default expiration
+    (https://github.com/netbirdio/ansible-netbird/issues/99).
+  - netbird_idp - ``adfs`` is an accepted ``type``
+    (https://github.com/netbirdio/ansible-netbird/issues/101).
+  - netbird_idp - an update sent only the options the task stated, which the API rejects because it requires
+    ``name``, ``type`` and ``client_id`` on every update. An update now sends the current identity provider with
+    the stated options laid over it. ``client_secret`` is sent only when stated, and the stored secret is kept
+    otherwise (https://github.com/netbirdio/ansible-netbird/issues/101).
+  - netbird_idp - a task that states a different ``type`` for an existing identity provider fails with a message
+    that says the type cannot be changed, where it used to fail with an internal error from the API
+    (https://github.com/netbirdio/ansible-netbird/issues/101).
+minor_changes:
+  - netbird_idp - new ``update_client_secret`` option. With ``always`` the ``client_secret`` is sent on every run, so
+    the stored secret can be replaced; the default ``on_change`` keeps the current behaviour of sending it only
+    together with another change (https://github.com/netbirdio/ansible-netbird/issues/101).

@@ -50,6 +50,12 @@ netbird_an_providers:
 {% if p.metadata_disabled is defined %}
     metadata_disabled: {{ p.metadata_disabled | lower }}
 {% endif %}
+{% if p.extra_values is defined and p.extra_values is mapping and p.extra_values | length > 0 %}
+    extra_values:
+{% for key, value in p.extra_values | dictsort %}
+      {{ key | to_json }}: {{ value | to_json }}
+{% endfor %}
+{% endif %}
 {% if p.identity_header_user_id is defined and p.identity_header_user_id %}
     identity_header_user_id: {{ p.identity_header_user_id | to_json }}
 {% endif %}

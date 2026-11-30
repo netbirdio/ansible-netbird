@@ -34,3 +34,40 @@ def test_negative_or_non_integer_rejected(value):
     problems = netbird_value_problems([], setup_keys=_keys(value))
     assert len(problems) == 1
     assert "expires_in" in problems[0]
+
+
+def _policy(ports):
+    return [{'name': 'web', 'rules': [{'name': 'https', 'ports': ports}]}]
+
+
+@pytest.mark.parametrize('ports', [
+    443,                # a single number
+    '443',              # a single string
+    '443,80',           # netbird_policy reads a comma-separated string as a list
+    '443, 80',
+    [443, '80'],
+    None,
+    [],
+])
+def test_ports_written_any_way_the_module_accepts_pass(ports):
+    assert netbird_value_problems(_policy(ports)) == []
+
+
+@pytest.mark.parametrize('ports, bad', [
+    (0, 0),
+    (70000, 70000),
+    ('abc', 'abc'),
+    ('443,abc', 'abc'),
+    ([443, 'http'], 'http'),
+    ({'start': 1}, {'start': 1}),
+    (443.5, 443.5),
+    ('443.5', '443.5'),
+    ('-443', '-443'),
+    (True, True),
+    ('\u00b2', '\u00b2'),      # superscript two: a digit, not a decimal
+    ('\u0663', '\u0663'),      # Arabic-Indic three: int() reads it, the API does not
+])
+def test_an_invalid_port_is_reported_by_rule_name(ports, bad):
+    problems = netbird_value_problems(_policy(ports))
+    assert problems == [
+        "policy 'web' rule 'https': port %r is not an integer in 1-65535" % (bad,)]

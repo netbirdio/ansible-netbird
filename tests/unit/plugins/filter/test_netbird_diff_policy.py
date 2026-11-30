@@ -148,6 +148,15 @@ class TestUnchanged:
         result = diff(config_policy([rule]), api_policy([current]))
         assert result['unchanged'] == ['web-access']
 
+    def test_ssh_authorized_groups_keyed_by_group_name(self):
+        current = dict(API_RULE, protocol='netbird-ssh', ports=[],
+                       authorized_groups={'g-devs': ['root']})
+        rule = dict(CONFIG_RULE, protocol='netbird-ssh',
+                    authorized_groups={'devs': ['root']})
+        del rule['ports']
+        result = diff(config_policy([rule]), api_policy([current]))
+        assert result['unchanged'] == ['web-access']
+
     def test_ssh_authorized_groups_left_out_of_the_config_are_kept(self):
         current = dict(API_RULE, protocol='netbird-ssh', ports=[],
                        authorized_groups={'g-devs': ['root']})
@@ -238,6 +247,11 @@ class TestPolicyChanges:
         current = api_policy(source_posture_checks=['pc-1'])
         assert changes(desired, current) == ['source_posture_checks changed']
 
+    def test_a_description_left_out_is_kept(self):
+        desired = config_policy()
+        desired[0].pop('description', None)
+        assert diff(desired, api_policy(description='keep me'))['unchanged'] == ['web-access']
+
     def test_description_and_enabled_are_still_compared(self):
         desired = config_policy(description='new', enabled=False)
         assert changes(desired, api_policy()) == [
@@ -247,7 +261,8 @@ class TestPolicyChanges:
 class TestConfigValuesAsAnApplyReadsThem:
     """A config is plain YAML; the preview reads a value the way the module's
     argument parsing does (a list option takes a comma-separated string or a
-    single number, and does not trim spaces)."""
+    single number), with the spaces around a port removed as the module
+    removes them."""
 
     def test_one_port_written_as_a_string(self):
         current = dict(API_RULE, ports=['443'])
@@ -259,10 +274,9 @@ class TestConfigValuesAsAnApplyReadsThem:
         rule = dict(CONFIG_RULE, ports='443,80')
         assert diff(config_policy([rule]), api_policy())['unchanged'] == ['web-access']
 
-    def test_a_space_after_the_comma_is_kept_as_the_module_keeps_it(self):
+    def test_a_space_after_the_comma_is_not_a_change(self):
         rule = dict(CONFIG_RULE, ports='443, 80')
-        assert changes(config_policy([rule]), api_policy()) == [
-            'rule[web]: ports: 443, 80 \u2192  80, 443']
+        assert diff(config_policy([rule]), api_policy())['unchanged'] == ['web-access']
 
     def test_a_port_written_as_a_number(self):
         current = dict(API_RULE, ports=['443'])

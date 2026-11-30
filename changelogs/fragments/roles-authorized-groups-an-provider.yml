@@ -1,0 +1,11 @@
+minor_changes:
+  - export role - a ``netbird-ssh`` policy rule's ``authorized_groups`` is exported, keyed by group name like the
+    rule's sources and destinations (https://github.com/netbirdio/ansible-netbird/issues/104).
+  - configure role - the keys of a policy rule's ``authorized_groups`` may be group names. They are resolved to IDs,
+    a name that does not exist fails the pre-flight check, and the preview compares the resolved map
+    (https://github.com/netbirdio/ansible-netbird/issues/104).
+  - configure role - an agent-network provider entry may set ``update_api_key``, which is passed to
+    ``netbird_an_provider``. With ``on_create`` an apply that carries the key no longer updates the provider on
+    every run (https://github.com/netbirdio/ansible-netbird/issues/105).
+  - export role - an agent-network provider's ``extra_values`` are exported
+    (https://github.com/netbirdio/ansible-netbird/issues/105).

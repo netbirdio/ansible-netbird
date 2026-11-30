@@ -85,16 +85,19 @@ class TestPostureCheck:
     def test_same_checks_are_unchanged(self):
         assert compare('posture_check', self.desired(), self.CURRENT) == []
 
-    def test_description_left_out_is_cleared(self):
-        # netbird_posture_check defaults description to '' and sends it.
+    def test_description_left_out_is_kept(self):
         item = self.desired()
         del item['description']
-        assert compare('posture_check', item, self.CURRENT) == ['description changed']
+        assert compare('posture_check', item, self.CURRENT) == []
 
-    def test_description_left_out_of_both_is_unchanged(self):
-        item = self.desired()
-        del item['description']
-        assert compare('posture_check', item, dict(self.CURRENT, description='')) == []
+    def test_an_empty_description_clears_it(self):
+        assert compare('posture_check', self.desired(description=''),
+                       self.CURRENT) == ['description changed']
+
+    def test_a_null_description_is_kept(self):
+        # The configure role passes a null description as left out.
+        assert compare('posture_check', self.desired(description=None),
+                       self.CURRENT) == []
 
     def test_a_null_check_is_not_a_check(self):
         item = self.desired()
@@ -337,10 +340,8 @@ class TestNameserverSearchDomains:
         item.update(fields)
         return item
 
-    def test_left_out_is_set_to_the_module_default(self):
-        # netbird_dns defaults search_domains_enabled to true and sends it.
-        assert compare('dns', self.desired(), self.CURRENT) == [
-            'search_domains_enabled: False \u2192 True']
+    def test_left_out_keeps_the_current_value(self):
+        assert compare('dns', self.desired(), self.CURRENT) == []
 
     def test_left_out_matches_a_group_that_has_it_on(self):
         current = dict(self.CURRENT, search_domains_enabled=True)
@@ -364,9 +365,8 @@ class TestNameserverSearchDomains:
 class TestOptionsLeftOutOfTheConfig:
     """What an apply does with an option the config leaves out.
 
-    Routers are synced only when stated. A description is not like that:
-    netbird_network and netbird_dns default it to '' and send it, so leaving
-    it out clears it, and the preview has to say so.
+    Routers are synced only when stated, and a description left out keeps
+    its current value. Stating an empty description clears it.
     """
 
     NETWORK = {'id': 'n-1', 'name': 'office', 'description': 'HQ', 'resources': [],
@@ -391,12 +391,20 @@ class TestOptionsLeftOutOfTheConfig:
         assert compare('network', item, self.NETWORK, **self.PEERS) == [
             'router[gw]: - REMOVED']
 
-    def test_network_description_left_out_is_cleared(self):
-        assert compare('network', {'name': 'office'}, self.NETWORK, **self.PEERS) == [
+    def test_network_description_left_out_is_kept(self):
+        assert compare('network', {'name': 'office'}, self.NETWORK, **self.PEERS) == []
+
+    def test_network_description_stated_as_empty_is_cleared(self):
+        item = {'name': 'office', 'description': ''}
+        assert compare('network', item, self.NETWORK, **self.PEERS) == [
             'description: "HQ" \u2192 ""']
 
-    def test_nameserver_group_description_left_out_is_cleared(self):
-        assert compare('dns', self.nsgroup(), self.NSGROUP) == ['description changed']
+    def test_nameserver_group_description_left_out_is_kept(self):
+        assert compare('dns', self.nsgroup(), self.NSGROUP) == []
+
+    def test_nameserver_group_description_stated_as_empty_is_cleared(self):
+        assert compare('dns', self.nsgroup(description=''), self.NSGROUP) == [
+            'description changed']
 
 
 class TestUnknownType:

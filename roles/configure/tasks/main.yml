@@ -370,7 +370,7 @@
     - name: Manage posture checks
       community.ansible_netbird.netbird_posture_check:
         name: "{{ item.name }}"
-        description: "{{ item.description | default(omit) }}"
+        description: "{{ omit if item.description | default(none) is none else item.description }}"
         checks: "{{ item.checks }}"
         state: "{{ item.state | default('present') }}"
       loop: "{{ netbird_posture_checks | default([]) }}"
@@ -691,7 +691,7 @@
       community.ansible_netbird.netbird_dns:
         resource_type: nameserver_group
         name: "{{ item.name }}"
-        description: "{{ item.description | default(omit) }}"
+        description: "{{ omit if item.description | default(none) is none else item.description }}"
         nameservers: "{{ item.nameservers }}"
         groups: "{{ item.groups | default([], true) | community.ansible_netbird.netbird_resolve_names(group_ids, 'group', 'DNS nameserver group ' + item.name + ' groups') }}"
         # Coerce null/undefined to [] so the apply path heals backend state
@@ -741,7 +741,7 @@
     - name: Manage networks
       community.ansible_netbird.netbird_network:
         name: "{{ item.name }}"
-        description: "{{ item.description | default(omit) }}"
+        description: "{{ omit if item.description | default(none) is none else item.description }}"
         routers: "{{ item.routers | default(omit) }}"
         resources: "{{ item.resources | default(omit) }}"
         state: "{{ item.state | default('present') }}"
@@ -803,7 +803,7 @@
     - name: Manage policies
       community.ansible_netbird.netbird_policy:
         name: "{{ item.name }}"
-        description: "{{ item.description | default('') }}"
+        description: "{{ omit if item.description | default(none) is none else item.description }}"
         enabled: "{{ item.enabled | default(true) }}"
         source_posture_checks: "{{ item.source_posture_checks | default(omit) }}"
         rules: "{{ item.rules | default(omit) }}"
@@ -836,6 +836,7 @@
         catalog_provider_id: "{{ item.catalog_provider_id | default(omit) }}"
         upstream_url: "{{ item.upstream_url | default(omit) }}"
         api_key: "{{ item.api_key | default(omit) }}"
+        update_api_key: "{{ item.update_api_key | default(omit) }}"
         models: "{{ item.models | default(omit) }}"
         extra_values: "{{ item.extra_values | default(omit) }}"
         identity_header_user_id: "{{ item.identity_header_user_id | default(omit) }}"

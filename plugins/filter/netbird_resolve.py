@@ -162,6 +162,36 @@ def _resolve_policy(policy, group_ids, posture_check_ids, peer_ids=None, missing
                     context="policy '%s' rule '%s' destination_resource" % (policy_name, rule_name),
                     missing=missing,
                 )
+            # authorized_groups maps a user group to the local users it may
+            # log in as. Its keys are group references like sources.
+            if isinstance(rule.get('authorized_groups'), dict):
+                authorized = {}
+                group_id_values = set(group_ids.values())
+                for group, users in rule['authorized_groups'].items():
+                    # A key that is one group's name and another group's ID
+                    # cannot be told apart, and guessing would give the users
+                    # access through the wrong group.
+                    if group in group_ids and group in group_id_values and group_ids[group] != group:
+                        raise AnsibleFilterError(
+                            "policy '%s' rule '%s' authorized_groups: '%s' is the "
+                            "name of one group and the ID of another, so it does "
+                            "not say which group is meant. Rename the group "
+                            "called '%s'." % (policy_name, rule_name, group, group))
+                    resolved = _resolve_names(
+                        [group],
+                        group_ids,
+                        kind='group',
+                        context="policy '%s' rule '%s' authorized_groups" % (policy_name, rule_name),
+                        missing=missing,
+                    )
+                    key = resolved[0] if resolved else group
+                    if key in authorized:
+                        raise AnsibleFilterError(
+                            "policy '%s' rule '%s' authorized_groups names the "
+                            "group '%s' more than once (by name and by ID). "
+                            "Keep one entry for it." % (policy_name, rule_name, group))
+                    authorized[key] = users
+                resolved_rule['authorized_groups'] = authorized
             resolved_rules.append(resolved_rule)
         result['rules'] = resolved_rules
 
@@ -455,6 +485,21 @@ def _as_port_int(value):
         return None
 
 
+def _port_list(value):
+    """Read a rule's ``ports`` the way ``netbird_policy`` does.
+
+    The option is a list of strings, so Ansible turns a single number into a
+    one-item list and splits a string on commas.
+    """
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    if isinstance(value, str):
+        return [part.strip() for part in value.split(',')]
+    return [value]
+
+
 def netbird_value_problems(policies, setup_keys=None):
     """Collect structurally-invalid field VALUES without raising.
 
@@ -479,8 +524,11 @@ def netbird_value_problems(policies, setup_keys=None):
             if not isinstance(rule, dict):
                 continue
             rname = rule.get('name', '<unnamed>')
-            for port in rule.get('ports') or []:
-                pv = _as_port_int(port)
+            for port in _port_list(rule.get('ports')):
+                # netbird_policy sends the port as text, so the text has to
+                # be a whole number: 443.5 is not a port although int() reads it.
+                text = '' if isinstance(port, (dict, bool)) else str(port).strip()
+                pv = int(text) if text.isascii() and text.isdecimal() else None
                 if pv is None or not (1 <= pv <= 65535):
                     problems.append(
                         "policy '%s' rule '%s': port %r is not an integer in 1-65535"

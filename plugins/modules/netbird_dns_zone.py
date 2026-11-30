@@ -49,19 +49,23 @@ options:
   enabled:
     description:
       - Whether the DNS zone is active.
+      - When creating a zone, defaults to V(true). When updating a zone, an
+        unstated value keeps the zone's current value.
     type: bool
-    default: true
   enable_search_domain:
     description:
       - Whether to use this zone as a search domain.
+      - When creating a zone, defaults to V(false). When updating a zone, an
+        unstated value keeps the zone's current value.
     type: bool
-    default: false
   distribution_groups:
     description:
       - List of distribution group IDs that receive this zone's DNS records.
+      - The API requires at least one group.
+      - When updating a zone, an unstated list keeps the zone's current
+        groups.
     type: list
     elements: str
-    default: []
   records:
     description:
       - List of DNS records for this zone.
@@ -319,9 +323,9 @@ def run_module():
         zone_id=dict(type='str'),
         name=dict(type='str'),
         domain=dict(type='str'),
-        enabled=dict(type='bool', default=True),
-        enable_search_domain=dict(type='bool', default=False),
-        distribution_groups=dict(type='list', elements='str', default=[]),
+        enabled=dict(type='bool'),
+        enable_search_domain=dict(type='bool'),
+        distribution_groups=dict(type='list', elements='str'),
         records=dict(
             type='list',
             elements='dict',
@@ -432,13 +436,22 @@ def run_module():
 
             if zone_needs_update(existing_zone, update_params):
                 if not module.check_mode:
+                    # The PUT replaces the zone, so an option the task does
+                    # not state carries the zone's current value.
+                    def stated_or_current(value, key):
+                        return value if value is not None else existing_zone.get(key)
+
+                    if distribution_groups is None:
+                        distribution_groups = extract_ids(
+                            existing_zone.get('distribution_groups') or [])
                     zone, _unused = api.update_dns_zone(
                         current_zone_id,
-                        name=name,
-                        domain=domain,
-                        enabled=enabled,
+                        name=stated_or_current(name, 'name'),
+                        domain=stated_or_current(domain, 'domain'),
+                        enabled=stated_or_current(enabled, 'enabled'),
                         distribution_groups=distribution_groups,
-                        enable_search_domain=enable_search_domain
+                        enable_search_domain=stated_or_current(
+                            enable_search_domain, 'enable_search_domain')
                     )
                     result['zone'] = zone
                 else:
@@ -457,9 +470,9 @@ def run_module():
                 zone, _unused = api.create_dns_zone(
                     name=name,
                     domain=domain,
-                    enabled=enabled,
-                    distribution_groups=distribution_groups,
-                    enable_search_domain=enable_search_domain
+                    enabled=enabled is not False,
+                    distribution_groups=distribution_groups or [],
+                    enable_search_domain=bool(enable_search_domain)
                 )
                 result['zone'] = zone
                 current_zone_id = zone['id']

@@ -1,0 +1,4 @@
+minor_changes:
+  - netbird_proxy_token - new module that creates and revokes the access tokens a self-hosted reverse proxy uses to
+    register (``/api/reverse-proxies/proxy-tokens``). The secret is returned only by the task that creates the token
+    (https://github.com/netbirdio/ansible-netbird/issues/106).
