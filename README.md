@@ -685,6 +685,31 @@ Remove NetBird self-hosted reverse-proxy clusters.
     state: absent
 ```
 
+### netbird_proxy_token
+
+Create and revoke the access tokens a self-hosted reverse proxy uses to
+register with the account. The token's secret is returned only when the token
+is created, so register the result with `no_log: true` and store it at once.
+
+```yaml
+- name: Create a token for a self-hosted proxy
+  community.ansible_netbird.netbird_proxy_token:
+    api_url: "{{ netbird_api_url }}"
+    api_token: "{{ netbird_api_token }}"
+    name: "proxy-eu-1"
+    expires_in: 2592000   # 30 days, in seconds. 0 never expires.
+    state: present
+  register: proxy_token
+  no_log: true
+
+- name: Revoke it
+  community.ansible_netbird.netbird_proxy_token:
+    api_url: "{{ netbird_api_url }}"
+    api_token: "{{ netbird_api_token }}"
+    name: "proxy-eu-1"
+    state: absent
+```
+
 ### netbird_an_settings
 
 Manage account-wide agent-network (AI gateway) settings. An account that

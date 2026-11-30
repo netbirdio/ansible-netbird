@@ -1102,6 +1102,20 @@ class NetBirdAPI:
         """Delete a self-hosted (BYOP) proxy cluster."""
         return self.delete(f'/api/reverse-proxies/clusters/{_q(cluster_address)}')
 
+    # Proxy token operations - /api/reverse-proxies/proxy-tokens.
+    def list_proxy_tokens(self):
+        """List the account's proxy access tokens, revoked ones included."""
+        return self.get('/api/reverse-proxies/proxy-tokens')
+
+    def create_proxy_token(self, name, expires_in=0):
+        """Create a proxy access token. ``expires_in`` is in seconds; 0 never expires."""
+        return self.post('/api/reverse-proxies/proxy-tokens',
+                         data={'name': name, 'expires_in': expires_in})
+
+    def delete_proxy_token(self, token_id):
+        """Revoke a proxy access token."""
+        return self.delete(f'/api/reverse-proxies/proxy-tokens/{_q(token_id)}')
+
     # Agent-Network Provider operations - /api/agent-network/providers.
     def list_an_providers(self):
         """List all agent-network AI providers."""
