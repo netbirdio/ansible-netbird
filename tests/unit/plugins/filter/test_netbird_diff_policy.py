@@ -244,6 +244,43 @@ class TestPolicyChanges:
             'description changed', 'enabled: True → False']
 
 
+class TestConfigValuesAsAnApplyReadsThem:
+    """A config is plain YAML; the preview reads it the way the apply does."""
+
+    def test_ports_written_as_one_string(self):
+        rule = dict(CONFIG_RULE, ports='443, 80')
+        assert diff(config_policy([rule]), api_policy())['unchanged'] == ['web-access']
+
+    def test_a_port_written_as_a_number(self):
+        current = dict(API_RULE, ports=['443'])
+        rule = dict(CONFIG_RULE, ports=443)
+        result = diff(config_policy([rule]), api_policy([current]))
+        assert result['unchanged'] == ['web-access']
+
+    def test_enabled_written_as_a_quoted_false(self):
+        assert changes(config_policy(enabled='false'), api_policy()) == [
+            'enabled: True \u2192 False']
+
+    def test_enabled_written_as_a_quoted_true(self):
+        assert diff(config_policy(enabled='yes'), api_policy())['unchanged'] == ['web-access']
+
+    def test_posture_checks_present_but_null_are_cleared(self):
+        desired = config_policy(source_posture_checks=None)
+        current = api_policy(source_posture_checks=['pc-1'])
+        assert changes(desired, current) == ['source_posture_checks changed']
+
+    def test_a_renamed_ssh_rule_loses_authorized_groups_it_does_not_state(self):
+        # netbird_policy keeps authorized_groups only for a rule of the same name.
+        current = dict(API_RULE, protocol='netbird-ssh', ports=[],
+                       authorized_groups={'g-devs': ['root']})
+        rule = dict(CONFIG_RULE, name='website', protocol='netbird-ssh')
+        del rule['ports']
+        assert changes(config_policy([rule]), api_policy([current])) == [
+            'rule[web]: authorized_groups changed',
+            'rule[web]: name: web \u2192 website',
+        ]
+
+
 class TestAddedAndRemoved:
 
     def test_new_removed_and_orphaned_policies(self):

@@ -138,6 +138,11 @@ class TestSetupKey:
     def test_groups_left_out_are_unchanged(self):
         assert compare('setup_key', {'name': 'ci'}, self.CURRENT) == []
 
+    def test_groups_present_but_null_are_cleared(self):
+        # The role resolves a present-but-null list to an empty one.
+        assert compare('setup_key', {'name': 'ci', 'auto_groups': None},
+                       self.CURRENT) == ['auto_groups changed']
+
     def test_changed_groups(self):
         item = {'name': 'ci', 'auto_groups': ['devs', 'servers']}
         assert compare('setup_key', item, self.CURRENT) == ['auto_groups changed']
@@ -344,6 +349,12 @@ class TestNameserverSearchDomains:
     def test_same_value_is_unchanged(self):
         assert compare('dns', self.desired(search_domains_enabled=False),
                        self.CURRENT) == []
+
+    def test_enabled_and_primary_written_as_quoted_booleans(self):
+        current = dict(self.CURRENT, search_domains_enabled=True)
+        assert compare('dns', self.desired(enabled='no', primary='yes'), current) == [
+            'enabled: True \u2192 False', 'primary: False \u2192 True']
+        assert compare('dns', self.desired(enabled='yes', primary='no'), current) == []
 
     def test_changed_value(self):
         assert compare('dns', self.desired(search_domains_enabled=True),

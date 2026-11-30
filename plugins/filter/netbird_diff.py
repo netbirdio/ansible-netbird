@@ -341,11 +341,13 @@ def _compare_dns(current, desired, group_ids):
     if (current.get('description') or '') != (desired.get('description') or ''):
         diffs.append('description changed')
 
-    if bool(current.get('enabled', True)) != bool(desired.get('enabled', True)):
-        diffs.append('enabled: {0} \u2192 {1}'.format(current.get('enabled', True), desired.get('enabled', True)))
-
-    if bool(current.get('primary', False)) != bool(desired.get('primary', False)):
-        diffs.append('primary: {0} \u2192 {1}'.format(current.get('primary', False), desired.get('primary', False)))
+    for field, default in (('enabled', True), ('primary', False)):
+        cur_value = bool(current.get(field, default))
+        des_value = _as_bool(desired.get(field))
+        if des_value is None:
+            des_value = default
+        if cur_value != des_value:
+            diffs.append('{0}: {1} \u2192 {2}'.format(field, cur_value, des_value))
 
     # netbird_dns defaults search_domains_enabled to true and sends it, so a
     # config that leaves it out turns it on.
@@ -403,8 +405,14 @@ def _desired_rule(rule, group_ids, peer_ids):
             result[field] = _as_bool(result[field])
     if 'name' in result:
         result['name'] = str(result['name'])
-    if isinstance(result.get('ports'), list):
-        result['ports'] = [str(port) for port in result['ports']]
+    if 'ports' in result:
+        # A list option takes a comma-separated string or a single number too.
+        ports = result['ports']
+        if isinstance(ports, str):
+            ports = [port.strip() for port in ports.split(',')]
+        elif not isinstance(ports, list):
+            ports = [ports]
+        result['ports'] = [str(port) for port in ports]
     if isinstance(result.get('port_ranges'), list):
         ranges = []
         for port_range in result['port_ranges']:
@@ -440,8 +448,9 @@ def _compare_rules(current_rules, desired_rules, group_ids, peer_ids):
                 sorted(desired_rules, key=lambda r: r.get('name') or ''))
     for current, desired in pairs:
         # The module keeps a netbird-ssh rule's authorized_groups when the
-        # config does not state them.
+        # config does not state them, but only for a rule of the same name.
         if ('authorized_groups' not in desired and desired.get('protocol') == 'netbird-ssh'
+                and (current.get('name') or '') == (desired.get('name') or '')
                 and current.get('authorized_groups')):
             desired = dict(desired, authorized_groups=current['authorized_groups'])
         cur = _normalize_rule(current)
@@ -475,13 +484,20 @@ def _compare_policy(current, desired, group_ids=None, posture_check_ids=None, pe
     if (current.get('description') or '') != (desired.get('description') or ''):
         diffs.append('description changed')
 
-    if bool(current.get('enabled', True)) != bool(desired.get('enabled', True)):
-        diffs.append('enabled: {0} \u2192 {1}'.format(current.get('enabled', True), desired.get('enabled', True)))
+    cur_enabled = bool(current.get('enabled', True))
+    des_enabled = _as_bool(desired.get('enabled'))
+    if des_enabled is None:
+        des_enabled = True
+    if cur_enabled != des_enabled:
+        diffs.append('enabled: {0} \u2192 {1}'.format(cur_enabled, des_enabled))
 
-    if isinstance(desired.get('source_posture_checks'), list):
+    # A list that is present but null reaches the module as an empty list.
+    des_posture = desired.get('source_posture_checks') if 'source_posture_checks' in desired else False
+    if des_posture is None:
+        des_posture = []
+    if isinstance(des_posture, list):
         cur_checks = set(_extract_ids(current.get('source_posture_checks') or []))
-        des_checks = set(posture_check_ids.get(check, check)
-                         for check in desired['source_posture_checks'])
+        des_checks = set(posture_check_ids.get(check, check) for check in des_posture)
         if cur_checks != des_checks:
             diffs.append('source_posture_checks changed')
 
@@ -533,8 +549,10 @@ def _compare_setup_key(current, desired, group_ids):
     The API lets an update set ``revoked`` and ``auto_groups`` and nothing
     else. The type, usage limit, ephemeral flag, extra DNS labels and expiry
     are fixed when the key is created, so they are left out here:
-    ``netbird_setup_key`` does not change them either, and warns at apply time
-    when the config asks for a different value. A revoked key stays revoked,
+    ``netbird_setup_key`` does not change them either. At apply time it warns
+    about a requested type, usage limit, ephemeral flag or extra DNS labels
+    value that differs from the key's, unless the value is the option's
+    default; it never compares the expiry. A revoked key stays revoked,
     because the API does not allow un-revoking one.
     """
     diffs = []
@@ -545,9 +563,13 @@ def _compare_setup_key(current, desired, group_ids):
     if not cur_revoked and cur_revoked != des_revoked:
         diffs.append('revoked: {0} \u2192 {1}'.format(cur_revoked, des_revoked))
 
-    if isinstance(desired.get('auto_groups'), list):
+    # A list that is present but null reaches the module as an empty list.
+    des_auto_groups = desired.get('auto_groups') if 'auto_groups' in desired else False
+    if des_auto_groups is None:
+        des_auto_groups = []
+    if isinstance(des_auto_groups, list):
         cur_groups = set(_extract_ids(current.get('auto_groups') or []))
-        des_groups = set(_resolve_group_list(desired['auto_groups'], group_ids))
+        des_groups = set(_resolve_group_list(des_auto_groups, group_ids))
         if cur_groups != des_groups:
             diffs.append('auto_groups changed')
     return diffs
