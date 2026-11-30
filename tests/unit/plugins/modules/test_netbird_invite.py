@@ -109,12 +109,27 @@ def run_module(monkeypatch, params, invites=None, check_mode=False):
 
 class TestCreateInvite:
 
-    def test_name_is_required_before_any_request(self, monkeypatch):
+    def test_name_is_required_to_create(self, monkeypatch):
         module, writes = run_module(
             monkeypatch, {'email': 'new@example.test', 'role': 'network_admin'})
         assert module.fail_kwargs is not None
         assert 'name is required' in module.fail_kwargs['msg']
         assert writes == []
+
+    def test_name_is_required_to_create_in_check_mode(self, monkeypatch):
+        module, writes = run_module(
+            monkeypatch, {'email': 'new@example.test'}, check_mode=True)
+        assert module.fail_kwargs is not None
+        assert 'name is required' in module.fail_kwargs['msg']
+        assert writes == []
+
+    def test_existing_invite_without_name_is_returned_unchanged(self, monkeypatch):
+        module, writes = run_module(
+            monkeypatch, {'email': INVITE['email']}, invites=[INVITE])
+        assert module.fail_kwargs is None, module.fail_kwargs
+        assert writes == []
+        assert module.exit_kwargs['changed'] is False
+        assert module.exit_kwargs['invite'] == INVITE
 
     @pytest.mark.parametrize('role', ['admin', 'user', 'network_admin', 'auditor', 'billing_admin'])
     def test_supported_roles_are_sent(self, monkeypatch, role):
@@ -159,6 +174,13 @@ class TestRegenerateInvite:
             ('POST', '/api/users/invites/invite-1/regenerate', {'expires_in': 3600}),
         ]
         assert module.exit_kwargs['changed'] is True
+
+    def test_regeneration_without_an_existing_invite_requires_name(self, monkeypatch):
+        module, writes = run_module(
+            monkeypatch, {'email': 'new@example.test', 'regenerate': True})
+        assert module.fail_kwargs is not None
+        assert 'name is required' in module.fail_kwargs['msg']
+        assert writes == []
 
 
 class TestDeleteInvite:

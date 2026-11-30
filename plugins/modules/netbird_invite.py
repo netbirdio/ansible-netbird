@@ -39,8 +39,8 @@ options:
   name:
     description:
       - Name of the invited user.
-      - Required when creating a new invite (O(state=present) with O(regenerate=false)).
-      - Not required when regenerating an existing invite or deleting an invite.
+      - Required when creating a new invite.
+      - Not required when the invite already exists, or when regenerating or deleting an invite.
     type: str
   role:
     description:
@@ -211,16 +211,6 @@ def run_module():
     expires_in = module.params['expires_in']
     regenerate = module.params['regenerate']
 
-    # The invite API requires a non-empty name when it creates an invite.
-    # Regeneration targets an existing invite and does not send a name, so
-    # validate the default create path before constructing the API client
-    # or issuing any request.
-    if state == 'present' and not regenerate and not name:
-        module.fail_json(
-            msg="name is required when creating a user invite; provide name or "
-                "set regenerate=true for an existing invite"
-        )
-
     api = NetBirdAPI(
         module,
         module.params['api_url'],
@@ -270,12 +260,9 @@ def run_module():
                 result['invite'] = existing_invite
                 result['msg'] = 'User invite already exists'
         else:
-            # Create new invite
+            # Create new invite. The API rejects an invite without a name.
             if not name:
-                module.fail_json(
-                    msg="name is required when creating a user invite; provide name "
-                        "or set regenerate=true for an existing invite"
-                )
+                module.fail_json(msg="name is required when creating a user invite")
             if not module.check_mode:
                 invite, _unused = api.create_user_invite(
                     email=email,

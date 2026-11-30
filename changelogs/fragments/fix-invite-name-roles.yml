@@ -1,5 +1,5 @@
 bugfixes:
-  - netbird_invite - creating an invite without ``name`` now fails in the module before any API request, matching the API's required invite name.
+  - netbird_invite - creating an invite without ``name`` now fails in the module with a clear message, before the create request is sent. The API requires a name for an invite.
   - netbird_invite - ``role`` now accepts ``network_admin``, ``auditor`` and ``billing_admin`` in addition to ``admin`` and ``user``.
   - netbird_user - ``role`` now accepts ``billing_admin`` where the NetBird API supports it
     (https://github.com/netbirdio/ansible-netbird/issues/100).
