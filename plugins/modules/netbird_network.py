@@ -39,8 +39,10 @@ options:
   description:
     description:
       - Description of the network.
+      - When creating a network, an unstated description is empty. When
+        updating a network, an unstated description keeps the network's
+        current value.
     type: str
-    default: ''
   routers:
     description:
       - List of routers (routing peers) for this network.
@@ -586,7 +588,7 @@ def run_module():
         state=dict(type='str', choices=['present', 'absent'], default='present'),
         network_id=dict(type='str'),
         name=dict(type='str'),
-        description=dict(type='str', default=''),
+        description=dict(type='str'),
         routers=dict(
             type='list',
             elements='dict',
@@ -669,7 +671,9 @@ def run_module():
         if existing_network:
             current_network_id = existing_network['id']
 
-            # Check if network metadata needs update
+            # Check if network metadata needs update. The PUT replaces the
+            # network, so an option the task does not state carries the
+            # network's current value.
             update_params = {
                 'name': name,
                 'description': description
@@ -679,8 +683,9 @@ def run_module():
                 if not module.check_mode:
                     network, _unused = api.update_network(
                         current_network_id,
-                        name=name,
-                        description=description
+                        name=name if name is not None else existing_network.get('name'),
+                        description=(description if description is not None
+                                     else existing_network.get('description') or '')
                     )
                     result['network'] = network
                 else:
@@ -696,13 +701,13 @@ def run_module():
             if not module.check_mode:
                 network, _unused = api.create_network(
                     name=name,
-                    description=description
+                    description=description or ''
                 )
                 result['network'] = network
                 current_network_id = network['id']
             else:
                 # In check mode, we can't sync routers/resources for a new network
-                result['network'] = {'name': name, 'description': description}
+                result['network'] = {'name': name, 'description': description or ''}
                 result['changed'] = True
                 module.exit_json(**result)
             network_changed = True

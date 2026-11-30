@@ -1,0 +1,22 @@
+bugfixes:
+  - netbird_network, netbird_posture_check - updating one without ``description`` cleared its description. The
+    option no longer has an argument default, so an unstated description keeps its current value. A posture check
+    update that does not state ``checks`` sends the current checks, where it used to send none
+    (https://github.com/netbirdio/ansible-netbird/issues/111).
+  - netbird_dns - updating a nameserver group reset ``description``, ``groups``, ``domains``, ``enabled``,
+    ``primary`` and ``search_domains_enabled`` to the module defaults when the task left them out, which enabled
+    a disabled group or was rejected by the API. The options no longer have argument defaults, so an option the
+    task does not state keeps its current value, and ``nameservers`` may be left out of an update. The defaults
+    applied when creating a nameserver group are unchanged
+    (https://github.com/netbirdio/ansible-netbird/issues/111).
+  - netbird_dns_zone - updating a zone reset ``enabled``, ``enable_search_domain`` and ``distribution_groups`` to
+    the module defaults when the task left them out. They now keep the zone's current values. The defaults applied
+    when creating a zone are unchanged (https://github.com/netbirdio/ansible-netbird/issues/111).
+  - netbird_policy - updating a policy without ``description`` or ``enabled`` cleared the description and enabled a
+    disabled policy. Both now keep the policy's current value. An update that does not state ``rules`` or
+    ``source_posture_checks`` sends the current ones, where the API used to reject it for having no rules
+    (https://github.com/netbirdio/ansible-netbird/issues/111).
+  - configure role - a policy whose config leaves ``description`` out keeps its description, as networks, posture
+    checks and nameserver groups already did in the role. A description written as null is treated as left out on
+    every ansible-core version. The preview no longer reports a left-out description or ``search_domains_enabled``
+    as a change (https://github.com/netbirdio/ansible-netbird/issues/111).

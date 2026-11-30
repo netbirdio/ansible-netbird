@@ -238,6 +238,11 @@ class TestPolicyChanges:
         current = api_policy(source_posture_checks=['pc-1'])
         assert changes(desired, current) == ['source_posture_checks changed']
 
+    def test_a_description_left_out_is_kept(self):
+        desired = config_policy()
+        desired[0].pop('description', None)
+        assert diff(desired, api_policy(description='keep me'))['unchanged'] == ['web-access']
+
     def test_description_and_enabled_are_still_compared(self):
         desired = config_policy(description='new', enabled=False)
         assert changes(desired, api_policy()) == [

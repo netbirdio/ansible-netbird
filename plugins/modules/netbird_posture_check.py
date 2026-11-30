@@ -38,12 +38,15 @@ options:
   description:
     description:
       - Description of the posture check.
+      - When creating a posture check, an unstated description is empty. When
+        updating one, an unstated description keeps its current value.
     type: str
-    default: ''
   checks:
     description:
       - Dictionary of check configurations.
       - Supports various check types like nb_version_check, os_version_check, etc.
+      - When updating a posture check, leaving this out keeps its current
+        checks.
     type: dict
     suboptions:
       nb_version_check:
@@ -256,7 +259,7 @@ def run_module():
         state=dict(type='str', choices=['present', 'absent'], default='present'),
         check_id=dict(type='str'),
         name=dict(type='str'),
-        description=dict(type='str', default=''),
+        description=dict(type='str'),
         checks=dict(type='dict')
     )
 
@@ -318,11 +321,14 @@ def run_module():
 
             if posture_check_needs_update(existing_check, update_params):
                 if not module.check_mode:
+                    # The PUT replaces the posture check, so an option the
+                    # task does not state carries its current value.
                     posture_check, _unused = api.update_posture_check(
                         existing_check['id'],
-                        name=name,
-                        description=description,
-                        checks=checks
+                        name=name if name is not None else existing_check.get('name'),
+                        description=(description if description is not None
+                                     else existing_check.get('description') or ''),
+                        checks=checks if checks is not None else existing_check.get('checks') or {}
                     )
                     result['posture_check'] = posture_check
                 else:
@@ -338,7 +344,7 @@ def run_module():
             if not module.check_mode:
                 posture_check, _unused = api.create_posture_check(
                     name=name,
-                    description=description,
+                    description=description or '',
                     checks=checks or {}
                 )
                 result['posture_check'] = posture_check

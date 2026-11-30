@@ -238,16 +238,25 @@ def _compare_network_resources(current_resources, desired_resources, group_ids):
     return diffs
 
 
+def _description_changed(current, desired):
+    """Whether an apply would change the description.
+
+    The modules keep the current description when the config leaves it out,
+    and the configure role passes a null description as left out. An empty
+    string clears it.
+    """
+    if desired.get('description') is None:
+        return False
+    return (current.get('description') or '') != desired['description']
+
+
 def _compare_network(current, desired, peer_ids, peer_id_name, group_ids=None):
     """Compare a single network (including routers and resources) and return list of change descriptions."""
     diffs = []
 
-    # netbird_network defaults description to '' and sends it, so a config
-    # that leaves it out clears it.
-    cur_desc = current.get('description') or ''
-    des_desc = desired.get('description') or ''
-    if cur_desc != des_desc:
-        diffs.append('description: "{0}" \u2192 "{1}"'.format(cur_desc, des_desc))
+    if _description_changed(current, desired):
+        diffs.append('description: "{0}" \u2192 "{1}"'.format(
+            current.get('description') or '', desired.get('description') or ''))
 
     # Routers — match by resolved peer name (handles both UUID and name in API)
     current_routers = current.get('routers') or []
@@ -337,9 +346,7 @@ def _compare_dns(current, desired, group_ids):
     """Compare a single DNS nameserver group and return list of change descriptions."""
     diffs = []
 
-    # netbird_dns defaults description to '' and sends it, so a config that
-    # leaves it out clears it.
-    if (current.get('description') or '') != (desired.get('description') or ''):
+    if _description_changed(current, desired):
         diffs.append('description changed')
 
     for field, default in (('enabled', True), ('primary', False)):
@@ -350,13 +357,11 @@ def _compare_dns(current, desired, group_ids):
         if cur_value != des_value:
             diffs.append('{0}: {1} \u2192 {2}'.format(field, cur_value, des_value))
 
-    # netbird_dns defaults search_domains_enabled to true and sends it, so a
-    # config that leaves it out turns it on.
+    # netbird_dns keeps the current search_domains_enabled when the config
+    # leaves it out.
     des_search = _as_bool(desired.get('search_domains_enabled'))
-    if des_search is None:
-        des_search = True
     cur_search = current.get('search_domains_enabled')
-    if cur_search != des_search:
+    if des_search is not None and cur_search != des_search:
         diffs.append('search_domains_enabled: {0} \u2192 {1}'.format(cur_search, des_search))
 
     cur_domains = sorted(current.get('domains') or [])
@@ -473,8 +478,8 @@ def _compare_rules(current_rules, desired_rules, group_ids, peer_ids):
 def _compare_policy(current, desired, group_ids=None, posture_check_ids=None, peer_ids=None):
     """Compare a single policy and return list of change descriptions.
 
-    Follows what the configure role passes to ``netbird_policy``: description
-    and enabled always, posture checks and rules only when the config states
+    Follows what the configure role passes to ``netbird_policy``: enabled
+    always; description, posture checks and rules only when the config states
     them.
     """
     group_ids = group_ids or {}
@@ -482,7 +487,7 @@ def _compare_policy(current, desired, group_ids=None, posture_check_ids=None, pe
     peer_ids = peer_ids or {}
     diffs = []
 
-    if (current.get('description') or '') != (desired.get('description') or ''):
+    if _description_changed(current, desired):
         diffs.append('description changed')
 
     cur_enabled = bool(current.get('enabled', True))
@@ -523,12 +528,11 @@ def _compare_group(current, desired):
 def _compare_posture_check(current, desired):
     """Compare a posture check the way ``netbird_posture_check`` does.
 
-    The module defaults description to '' and sends it, so a config that
-    leaves it out clears it. Each check is compared as a whole, with null
-    checks left out.
+    A description left out of the config keeps its current value. Each check
+    is compared as a whole, with null checks left out.
     """
     diffs = []
-    if (current.get('description') or '') != (desired.get('description') or ''):
+    if _description_changed(current, desired):
         diffs.append('description changed')
 
     if isinstance(desired.get('checks'), dict):
