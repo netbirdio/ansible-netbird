@@ -7,8 +7,9 @@ bugfixes:
   - preview - groups, posture checks, setup keys, DNS zones and their records, and service domains are compared
     on the fields an apply acts on. They were only checked for existence, so a changed item previewed as no change
     (https://github.com/netbirdio/ansible-netbird/issues/103).
-  - preview - a network's resources and a nameserver group's ``search_domains_enabled`` are compared
+  - preview - a network's resources and a nameserver group's ``search_domains_enabled`` are compared. A config that
+    leaves ``search_domains_enabled`` out previews it as turned on, which is what ``netbird_dns`` applies
     (https://github.com/netbirdio/ansible-netbird/issues/103).
-  - preview - a network's description and routers, and a nameserver group's description, are no longer reported as
-    changed when the config leaves them out. An apply only sends them when the config states them
+  - preview - a network's routers are no longer reported as removed when the config leaves ``routers`` out. An apply
+    only syncs routers when the config states them
     (https://github.com/netbirdio/ansible-netbird/issues/109).

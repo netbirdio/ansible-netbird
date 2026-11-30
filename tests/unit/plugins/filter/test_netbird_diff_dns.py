@@ -33,6 +33,7 @@ def current_group(nameservers):
         'primary': False,
         'domains': ['corp.example.com'],
         'groups': [],
+        'search_domains_enabled': True,
         'nameservers': nameservers,
     }}
 

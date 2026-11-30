@@ -85,10 +85,16 @@ class TestPostureCheck:
     def test_same_checks_are_unchanged(self):
         assert compare('posture_check', self.desired(), self.CURRENT) == []
 
-    def test_description_left_out_is_unchanged(self):
+    def test_description_left_out_is_cleared(self):
+        # netbird_posture_check defaults description to '' and sends it.
         item = self.desired()
         del item['description']
-        assert compare('posture_check', item, self.CURRENT) == []
+        assert compare('posture_check', item, self.CURRENT) == ['description changed']
+
+    def test_description_left_out_of_both_is_unchanged(self):
+        item = self.desired()
+        del item['description']
+        assert compare('posture_check', item, dict(self.CURRENT, description='')) == []
 
     def test_a_null_check_is_not_a_check(self):
         item = self.desired()
@@ -326,8 +332,14 @@ class TestNameserverSearchDomains:
         item.update(fields)
         return item
 
-    def test_left_out_is_unchanged(self):
-        assert compare('dns', self.desired(), self.CURRENT) == []
+    def test_left_out_is_set_to_the_module_default(self):
+        # netbird_dns defaults search_domains_enabled to true and sends it.
+        assert compare('dns', self.desired(), self.CURRENT) == [
+            'search_domains_enabled: False \u2192 True']
+
+    def test_left_out_matches_a_group_that_has_it_on(self):
+        current = dict(self.CURRENT, search_domains_enabled=True)
+        assert compare('dns', self.desired(), current) == []
 
     def test_same_value_is_unchanged(self):
         assert compare('dns', self.desired(search_domains_enabled=False),
@@ -339,12 +351,18 @@ class TestNameserverSearchDomains:
 
 
 class TestOptionsLeftOutOfTheConfig:
-    """The apply sends these only when the config states them."""
+    """What an apply does with an option the config leaves out.
+
+    Routers are synced only when stated. A description is not like that:
+    netbird_network and netbird_dns default it to '' and send it, so leaving
+    it out clears it, and the preview has to say so.
+    """
 
     NETWORK = {'id': 'n-1', 'name': 'office', 'description': 'HQ', 'resources': [],
                'routers': [{'id': 'r-1', 'peer': 'peer-1', 'metric': 9999,
                             'masquerade': True, 'enabled': True}]}
-    NSGROUP = dict(TestNameserverSearchDomains.CURRENT, description='main resolver')
+    NSGROUP = dict(TestNameserverSearchDomains.CURRENT, description='main resolver',
+                   search_domains_enabled=True)
     PEERS = {'peer_ids': {'gw': 'peer-1'}, 'peer_id_name': {'peer-1': 'gw'}}
 
     def nsgroup(self, **fields):
@@ -353,25 +371,21 @@ class TestOptionsLeftOutOfTheConfig:
         item.update(fields)
         return item
 
-    def test_network_description_and_routers_left_out(self):
-        assert compare('network', {'name': 'office'}, self.NETWORK, **self.PEERS) == []
+    def test_network_routers_left_out_are_not_removed(self):
+        item = {'name': 'office', 'description': 'HQ'}
+        assert compare('network', item, self.NETWORK, **self.PEERS) == []
 
-    def test_network_description_stated_as_empty(self):
-        item = {'name': 'office', 'description': ''}
-        assert compare('network', item, self.NETWORK, **self.PEERS) == [
-            'description: "HQ" \u2192 ""']
-
-    def test_network_routers_stated_as_empty(self):
-        item = {'name': 'office', 'routers': []}
+    def test_network_routers_stated_as_empty_are_removed(self):
+        item = {'name': 'office', 'description': 'HQ', 'routers': []}
         assert compare('network', item, self.NETWORK, **self.PEERS) == [
             'router[gw]: - REMOVED']
 
-    def test_nameserver_group_description_left_out(self):
-        assert compare('dns', self.nsgroup(), self.NSGROUP) == []
+    def test_network_description_left_out_is_cleared(self):
+        assert compare('network', {'name': 'office'}, self.NETWORK, **self.PEERS) == [
+            'description: "HQ" \u2192 ""']
 
-    def test_nameserver_group_description_stated_as_empty(self):
-        assert compare('dns', self.nsgroup(description=''), self.NSGROUP) == [
-            'description changed']
+    def test_nameserver_group_description_left_out_is_cleared(self):
+        assert compare('dns', self.nsgroup(), self.NSGROUP) == ['description changed']
 
 
 class TestUnknownType:

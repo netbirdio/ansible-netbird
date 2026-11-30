@@ -241,16 +241,18 @@ def _compare_network(current, desired, peer_ids, peer_id_name, group_ids=None):
     """Compare a single network (including routers and resources) and return list of change descriptions."""
     diffs = []
 
-    # Description and routers are sent only when the config states them, so
-    # one that is left out is not a change.
+    # netbird_network defaults description to '' and sends it, so a config
+    # that leaves it out clears it.
     cur_desc = current.get('description') or ''
-    des_desc = desired.get('description')
-    if des_desc is not None and cur_desc != des_desc:
+    des_desc = desired.get('description') or ''
+    if cur_desc != des_desc:
         diffs.append('description: "{0}" \u2192 "{1}"'.format(cur_desc, des_desc))
 
     # Routers — match by resolved peer name (handles both UUID and name in API)
     current_routers = current.get('routers') or []
     desired_routers = desired.get('routers') or []
+    # Routers are synced only when the config states them, so routers that
+    # are left out are not removed.
     if desired.get('routers') is None:
         current_routers = []
 
@@ -334,9 +336,9 @@ def _compare_dns(current, desired, group_ids):
     """Compare a single DNS nameserver group and return list of change descriptions."""
     diffs = []
 
-    # Sent only when the config states it.
-    if (desired.get('description') is not None
-            and (current.get('description') or '') != desired['description']):
+    # netbird_dns defaults description to '' and sends it, so a config that
+    # leaves it out clears it.
+    if (current.get('description') or '') != (desired.get('description') or ''):
         diffs.append('description changed')
 
     if bool(current.get('enabled', True)) != bool(desired.get('enabled', True)):
@@ -345,12 +347,14 @@ def _compare_dns(current, desired, group_ids):
     if bool(current.get('primary', False)) != bool(desired.get('primary', False)):
         diffs.append('primary: {0} \u2192 {1}'.format(current.get('primary', False), desired.get('primary', False)))
 
-    # Sent only when the config states it.
-    if desired.get('search_domains_enabled') is not None:
-        cur_search = current.get('search_domains_enabled')
-        des_search = _as_bool(desired['search_domains_enabled'])
-        if cur_search != des_search:
-            diffs.append('search_domains_enabled: {0} \u2192 {1}'.format(cur_search, des_search))
+    # netbird_dns defaults search_domains_enabled to true and sends it, so a
+    # config that leaves it out turns it on.
+    des_search = _as_bool(desired.get('search_domains_enabled'))
+    if des_search is None:
+        des_search = True
+    cur_search = current.get('search_domains_enabled')
+    if cur_search != des_search:
+        diffs.append('search_domains_enabled: {0} \u2192 {1}'.format(cur_search, des_search))
 
     cur_domains = sorted(current.get('domains') or [])
     des_domains = sorted(desired.get('domains') or [])
@@ -502,13 +506,13 @@ def _compare_group(current, desired):
 def _compare_posture_check(current, desired):
     """Compare a posture check the way ``netbird_posture_check`` does.
 
-    The description only when the config states it, and each check as a whole
-    with null checks left out.
+    The module defaults description to '' and sends it, so a config that
+    leaves it out clears it. Each check is compared as a whole, with null
+    checks left out.
     """
     diffs = []
-    if desired.get('description') is not None:
-        if (current.get('description') or '') != (desired['description'] or ''):
-            diffs.append('description changed')
+    if (current.get('description') or '') != (desired.get('description') or ''):
+        diffs.append('description changed')
 
     if isinstance(desired.get('checks'), dict):
         cur_checks = dict((k, v) for k, v in (current.get('checks') or {}).items() if v is not None)
