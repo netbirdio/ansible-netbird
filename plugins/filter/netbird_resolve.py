@@ -515,7 +515,10 @@ def netbird_value_problems(policies, setup_keys=None):
                 continue
             rname = rule.get('name', '<unnamed>')
             for port in _port_list(rule.get('ports')):
-                pv = None if isinstance(port, (dict, bool)) else _as_port_int(port)
+                # netbird_policy sends the port as text, so the text has to
+                # be a whole number: 443.5 is not a port although int() reads it.
+                text = '' if isinstance(port, (dict, bool)) else str(port).strip()
+                pv = int(text) if text.isdigit() else None
                 if pv is None or not (1 <= pv <= 65535):
                     problems.append(
                         "policy '%s' rule '%s': port %r is not an integer in 1-65535"

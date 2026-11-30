@@ -65,7 +65,8 @@ def export_rule(**rule_fields):
     exported = render('access_control/policies.yml.j2', {
         'policies_data': {'data': [policy]},
         'group_id_map': {'g-devs': 'devs', 'g-servers': 'servers', 'g-ops': 'ops: on call',
-                         'g-twin-a': 'twins', 'g-twin-b': 'twins'},
+                         'g-twin-a': 'twins', 'g-twin-b': 'twins',
+                         'g-odd': 'g-devs'},
         'posture_check_id_map': {},
         'peer_id_map': {},
     })
@@ -92,6 +93,11 @@ class TestPolicyAuthorizedGroups:
             'g-twin-a': ['root'], 'g-twin-b': ['deploy'], 'g-devs': ['dev']})
         assert rule['authorized_groups'] == {
             'g-twin-a': ['root'], 'g-twin-b': ['deploy'], 'devs': ['dev']}
+
+    def test_a_group_named_like_another_groups_id_keeps_its_id(self):
+        # Applied by name, 'g-devs' would resolve to the group with that ID.
+        rule = export_rule(authorized_groups={'g-odd': ['root']})
+        assert rule['authorized_groups'] == {'g-odd': ['root']}
 
     def test_a_group_with_no_users(self):
         rule = export_rule(authorized_groups={'g-devs': []})

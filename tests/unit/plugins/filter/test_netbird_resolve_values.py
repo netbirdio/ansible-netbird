@@ -60,6 +60,10 @@ def test_ports_written_any_way_the_module_accepts_pass(ports):
     ('443,abc', 'abc'),
     ([443, 'http'], 'http'),
     ({'start': 1}, {'start': 1}),
+    (443.5, 443.5),
+    ('443.5', '443.5'),
+    ('-443', '-443'),
+    (True, True),
 ])
 def test_an_invalid_port_is_reported_by_rule_name(ports, bad):
     problems = netbird_value_problems(_policy(ports))

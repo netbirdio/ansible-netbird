@@ -91,10 +91,10 @@ netbird_policies:
         action: "{{ rule.action | default('accept') }}"
 {% if rule.authorized_groups is defined and rule.authorized_groups is mapping and rule.authorized_groups | length > 0 %}
         authorized_groups:
-{# A group name that more than one group has cannot key the map, so such a group keeps its ID. #}
+{# A group keeps its ID as the key when its name cannot identify it: more than one group has the name, or the name is another group's ID. #}
 {% for group_id, users in rule.authorized_groups | dictsort %}
 {% set _group_name = group_id_map[group_id] | default(group_id) %}
-{% set _group_key = _group_name if (group_id_map.values() | select('equalto', _group_name) | list | length) == 1 else group_id %}
+{% set _group_key = _group_name if (group_id_map.values() | select('equalto', _group_name) | list | length) == 1 and _group_name not in group_id_map else group_id %}
           {{ _group_key | to_json }}: {{ users | default([], true) | to_json }}
 {% endfor %}
 {% endif %}
