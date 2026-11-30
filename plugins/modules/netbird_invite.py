@@ -39,12 +39,15 @@ options:
   name:
     description:
       - Name of the invited user.
+      - Required when creating a new invite (O(state=present) with O(regenerate=false)).
+      - Not required when regenerating an existing invite or deleting an invite.
     type: str
   role:
     description:
       - Role to assign to the invited user.
+      - The API rejects C(owner) for invites; C(billing_admin), C(network_admin) and C(auditor) are accepted.
     type: str
-    choices: ['admin', 'user']
+    choices: ['admin', 'user', 'network_admin', 'auditor', 'billing_admin']
     default: user
   auto_groups:
     description:
@@ -94,6 +97,15 @@ EXAMPLES = r'''
     email: "admin@example.com"
     name: "Admin User"
     role: "admin"
+    state: present
+
+- name: Create a network admin invite
+  community.ansible_netbird.netbird_invite:
+    api_url: "https://netbird.example.com"
+    api_token: "{{ netbird_token }}"
+    email: "network-admin@example.com"
+    name: "Network Admin"
+    role: "network_admin"
     state: present
 
 - name: Regenerate an existing invite
@@ -176,7 +188,7 @@ def run_module():
         invite_id=dict(type='str'),
         email=dict(type='str'),
         name=dict(type='str'),
-        role=dict(type='str', choices=['admin', 'user'], default='user'),
+        role=dict(type='str', choices=['admin', 'user', 'network_admin', 'auditor', 'billing_admin'], default='user'),
         auto_groups=dict(type='list', elements='str', default=[]),
         expires_in=dict(type='int'),
         regenerate=dict(type='bool', default=False)
@@ -190,14 +202,6 @@ def run_module():
         ]
     )
 
-    api = NetBirdAPI(
-        module,
-        module.params['api_url'],
-        module.params['api_token'],
-        module.params['validate_certs'],
-        timeout=module.params['timeout']
-    )
-
     state = module.params['state']
     invite_id = module.params['invite_id']
     email = module.params['email']
@@ -206,6 +210,24 @@ def run_module():
     auto_groups = module.params['auto_groups']
     expires_in = module.params['expires_in']
     regenerate = module.params['regenerate']
+
+    # The invite API requires a non-empty name when it creates an invite.
+    # Regeneration targets an existing invite and does not send a name, so
+    # validate the default create path before constructing the API client
+    # or issuing any request.
+    if state == 'present' and not regenerate and not name:
+        module.fail_json(
+            msg="name is required when creating a user invite; provide name or "
+                "set regenerate=true for an existing invite"
+        )
+
+    api = NetBirdAPI(
+        module,
+        module.params['api_url'],
+        module.params['api_token'],
+        module.params['validate_certs'],
+        timeout=module.params['timeout']
+    )
 
     result = dict(
         changed=False,
@@ -249,6 +271,11 @@ def run_module():
                 result['msg'] = 'User invite already exists'
         else:
             # Create new invite
+            if not name:
+                module.fail_json(
+                    msg="name is required when creating a user invite; provide name "
+                        "or set regenerate=true for an existing invite"
+                )
             if not module.check_mode:
                 invite, _unused = api.create_user_invite(
                     email=email,
