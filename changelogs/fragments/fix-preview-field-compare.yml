@@ -1,0 +1,11 @@
+bugfixes:
+  - preview - a policy is compared on its posture checks and on every rule field ``netbird_policy`` compares
+    (protocol, ports, port ranges, action, direction, enabled, sources, destinations, resources and
+    ``authorized_groups``). It was compared on its description, enabled flag and number of rules only, so a
+    changed rule previewed as no change and was then applied
+    (https://github.com/netbirdio/ansible-netbird/issues/102).
+  - preview - groups, posture checks, setup keys, DNS zones and their records, and service domains are compared
+    on the fields an apply acts on. They were only checked for existence, so a changed item previewed as no change
+    (https://github.com/netbirdio/ansible-netbird/issues/103).
+  - preview - a network's resources and a nameserver group's ``search_domains_enabled`` are compared
+    (https://github.com/netbirdio/ansible-netbird/issues/103).

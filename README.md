@@ -972,7 +972,7 @@ For inventory-based workflows (e.g., AAP), use the roles directly in your own pl
 
 ### Features
 
-- **Preview mode** (default) — shows a read-only diff of what would change before applying
+- **Preview mode** (default) — shows a read-only diff of what would change before applying. Each resource is compared on the fields an apply acts on, so an item listed as OK is one the apply leaves alone. A setup key's type, usage limit, ephemeral flag and expiry are fixed when the key is created; the preview leaves them out, and the apply warns when the config asks for a different value
 - **Strict mode** — enforces full IaC by removing resources not defined in YAML
 - **Setup key management** — create/rotate enrollment keys with auto_groups name resolution; key values registered for downstream Vault storage
 - **Name-based config** — use plain names ("developers") instead of API IDs; resolved automatically
