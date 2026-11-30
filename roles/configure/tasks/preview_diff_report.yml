@@ -41,15 +41,16 @@
     an_guardrail_ids: "{{ dict((api_an_guardrails.data | default([])) | map(attribute='name') | zip((api_an_guardrails.data | default([])) | map(attribute='id'))) }}"
 
 # =========================================================================
-# Enrich network data with routers
+# Enrich network data with routers and resources
 # =========================================================================
-- name: Build enriched current networks (with routers)
+- name: Build enriched current networks (with routers and resources)
   ansible.builtin.set_fact:
     current_networks_enriched: >-
       {% set result = {} -%}
       {% for net in api_networks.data | default([]) -%}
         {% set routers = (preview_network_routers.results[loop.index0].json | default([])) if preview_network_routers is defined and preview_network_routers.results is defined else [] -%}
-        {% set _ = result.update({net.name: net | combine({'routers': routers})}) -%}
+        {% set resources = (preview_network_resources.results[loop.index0].json | default([])) if preview_network_resources is defined and preview_network_resources.results is defined else (net.resources | default([], true)) -%}
+        {% set _ = result.update({net.name: net | combine({'routers': routers, 'resources': resources})}) -%}
       {% endfor -%}
       {{ result | to_json | from_json }}
 
@@ -65,15 +66,15 @@
 # =========================================================================
 - name: Compute all resource diffs
   ansible.builtin.set_fact:
-    diff_groups_data: "{{ netbird_groups | default([]) | community.ansible_netbird.netbird_diff(current_groups_map, 'simple', protected=_protected_groups) }}"
-    diff_pc_data: "{{ netbird_posture_checks | default([]) | community.ansible_netbird.netbird_diff(current_posture_checks_map) }}"
-    diff_sk_data: "{{ netbird_setup_keys | default([]) | community.ansible_netbird.netbird_diff(current_setup_keys_map) }}"
+    diff_groups_data: "{{ netbird_groups | default([]) | community.ansible_netbird.netbird_diff(current_groups_map, 'group', protected=_protected_groups) }}"
+    diff_pc_data: "{{ netbird_posture_checks | default([]) | community.ansible_netbird.netbird_diff(current_posture_checks_map, 'posture_check') }}"
+    diff_sk_data: "{{ netbird_setup_keys | default([]) | community.ansible_netbird.netbird_diff(current_setup_keys_map, 'setup_key', group_ids=group_ids) }}"
     diff_dns_data: "{{ netbird_dns_nameserver_groups | default([]) | community.ansible_netbird.netbird_diff(current_dns_map, 'dns', group_ids=group_ids) }}"
-    diff_dz_data: "{{ netbird_dns_zones | default([]) | community.ansible_netbird.netbird_diff(current_dns_zones_map) }}"
-    diff_net_data: "{{ netbird_networks | default([]) | community.ansible_netbird.netbird_diff(current_networks_enriched, 'network', peer_ids=peer_ids, peer_id_name=peer_id_name) }}"
-    diff_pol_data: "{{ netbird_policies | default([]) | community.ansible_netbird.netbird_diff(current_policies_map, 'policy') }}"
+    diff_dz_data: "{{ netbird_dns_zones | default([]) | community.ansible_netbird.netbird_diff(current_dns_zones_map, 'dns_zone', group_ids=group_ids) }}"
+    diff_net_data: "{{ netbird_networks | default([]) | community.ansible_netbird.netbird_diff(current_networks_enriched, 'network', peer_ids=peer_ids, peer_id_name=peer_id_name, group_ids=group_ids) }}"
+    diff_pol_data: "{{ netbird_policies | default([]) | community.ansible_netbird.netbird_diff(current_policies_map, 'policy', group_ids=group_ids, posture_check_ids=posture_check_ids, peer_ids=peer_ids) }}"
     diff_svc_data: "{{ netbird_services | default([]) | community.ansible_netbird.netbird_diff(current_services_map, 'service', key_field='domain', group_ids=group_ids) }}"
-    diff_svc_dom_data: "{{ netbird_service_domains | default([]) | community.ansible_netbird.netbird_diff(current_service_domains_map, 'simple', key_field='domain') }}"
+    diff_svc_dom_data: "{{ netbird_service_domains | default([]) | community.ansible_netbird.netbird_diff(current_service_domains_map, 'service_domain', key_field='domain') }}"
     diff_an_providers_data: "{{ netbird_an_providers | default([]) | community.ansible_netbird.netbird_diff(current_an_providers_map, 'an_provider') }}"
     diff_an_guardrails_data: "{{ netbird_an_guardrails | default([]) | community.ansible_netbird.netbird_diff(current_an_guardrails_map, 'an_guardrail') }}"
     diff_an_policies_data: "{{ netbird_an_policies | default([]) | community.ansible_netbird.netbird_diff(current_an_policies_map, 'an_policy', group_ids=group_ids, provider_ids=an_provider_ids, guardrail_ids=an_guardrail_ids) }}"

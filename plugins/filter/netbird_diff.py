@@ -12,6 +12,10 @@ from ansible.module_utils.common.validation import check_type_bool as _check_typ
 from ansible_collections.community.ansible_netbird.plugins.module_utils.netbird_api import (
     extract_ids as _extract_ids,
 )
+from ansible_collections.community.ansible_netbird.plugins.module_utils.netbird_policy_rules import (
+    carry_over_authorized_groups as _carry_over_authorized_groups,
+    normalize_rule as _normalize_rule,
+)
 
 
 _SERVICE_SKIP = frozenset((
@@ -161,11 +165,85 @@ def _resolve_peer_name(peer_value, peer_ids, peer_id_name):
     return peer_id
 
 
-def _compare_network(current, desired, peer_ids, peer_id_name):
-    """Compare a single network (including routers) and return list of change descriptions."""
+def _as_bool(value):
+    """Read a config value the way a module's boolean option would.
+
+    A config is plain YAML, so a boolean may arrive quoted. Anything a module
+    would reject is returned as is, so it reads as a change.
+    """
+    if value is None or isinstance(value, bool):
+        return value
+    try:
+        return _check_type_bool(value)
+    except (TypeError, ValueError):
+        return value
+
+
+def _resource_key(resource):
+    """Identify a network resource the way ``netbird_network`` matches one.
+
+    By name when it has one, otherwise by address.
+    """
+    name = (resource.get('name') or '').strip()
+    if name:
+        return ('name', name)
+    return ('address', resource.get('address'))
+
+
+def _compare_network_resources(current_resources, desired_resources, group_ids):
+    """Compare a network's resources on the fields ``netbird_network`` syncs."""
+    current_resources = current_resources or []
+    if any(not isinstance(r, dict) for r in current_resources):
+        # The networks list carries resource IDs only. Without the resources
+        # themselves nothing can be said, and saying nothing would read as
+        # "unchanged".
+        return ['resources: could not be compared (resource details were not fetched)']
+
+    diffs = []
+    current_by_key = {}
+    for resource in current_resources:
+        current_by_key.setdefault(_resource_key(resource), resource)
+
+    seen = set()
+    for desired in desired_resources:
+        if not isinstance(desired, dict):
+            continue
+        key = _resource_key(desired)
+        label = key[1]
+        seen.add(key)
+        current = current_by_key.get(key)
+        if current is None:
+            diffs.append('resource[{0}]: + NEW'.format(label))
+            continue
+        cur_address = current.get('address') or ''
+        des_address = desired.get('address') or ''
+        if cur_address != des_address:
+            diffs.append('resource[{0}]: address {1} \u2192 {2}'.format(label, cur_address, des_address))
+        if (current.get('description') or '') != (desired.get('description') or ''):
+            diffs.append('resource[{0}]: description changed'.format(label))
+        cur_enabled = current.get('enabled', True)
+        des_enabled = _as_bool(desired.get('enabled', True))
+        if cur_enabled != des_enabled:
+            diffs.append('resource[{0}]: enabled {1} \u2192 {2}'.format(label, cur_enabled, des_enabled))
+        cur_groups = set(_extract_ids(current.get('groups') or []))
+        des_groups = set(_resolve_group_list(desired.get('groups') or [], group_ids))
+        if cur_groups != des_groups:
+            diffs.append('resource[{0}]: groups changed'.format(label))
+
+    for resource in current_resources:
+        key = _resource_key(resource)
+        if key not in seen:
+            diffs.append('resource[{0}]: - REMOVED'.format(key[1]))
+
+    return diffs
+
+
+def _compare_network(current, desired, peer_ids, peer_id_name, group_ids=None):
+    """Compare a single network (including routers and resources) and return list of change descriptions."""
     diffs = []
 
-    # Description
+    # netbird_network defaults description to '' and sends it, so a config
+    # that leaves it out clears it.
     cur_desc = current.get('description') or ''
     des_desc = desired.get('description') or ''
     if cur_desc != des_desc:
@@ -174,6 +252,10 @@ def _compare_network(current, desired, peer_ids, peer_id_name):
     # Routers — match by resolved peer name (handles both UUID and name in API)
     current_routers = current.get('routers') or []
     desired_routers = desired.get('routers') or []
+    # Routers are synced only when the config states them, so routers that
+    # are left out are not removed.
+    if desired.get('routers') is None:
+        current_routers = []
 
     cr_by_label = {}
     for cr in current_routers:
@@ -213,6 +295,11 @@ def _compare_network(current, desired, peer_ids, peer_id_name):
         if label not in matched:
             diffs.append('router[{0}]: - REMOVED'.format(label))
 
+    # Resources are synced only when the config states them.
+    if isinstance(desired.get('resources'), list):
+        diffs.extend(_compare_network_resources(
+            current.get('resources'), desired['resources'], group_ids or {}))
+
     return diffs
 
 
@@ -250,14 +337,27 @@ def _compare_dns(current, desired, group_ids):
     """Compare a single DNS nameserver group and return list of change descriptions."""
     diffs = []
 
+    # netbird_dns defaults description to '' and sends it, so a config that
+    # leaves it out clears it.
     if (current.get('description') or '') != (desired.get('description') or ''):
         diffs.append('description changed')
 
-    if bool(current.get('enabled', True)) != bool(desired.get('enabled', True)):
-        diffs.append('enabled: {0} \u2192 {1}'.format(current.get('enabled', True), desired.get('enabled', True)))
+    for field, default in (('enabled', True), ('primary', False)):
+        cur_value = bool(current.get(field, default))
+        des_value = _as_bool(desired.get(field))
+        if des_value is None:
+            des_value = default
+        if cur_value != des_value:
+            diffs.append('{0}: {1} \u2192 {2}'.format(field, cur_value, des_value))
 
-    if bool(current.get('primary', False)) != bool(desired.get('primary', False)):
-        diffs.append('primary: {0} \u2192 {1}'.format(current.get('primary', False), desired.get('primary', False)))
+    # netbird_dns defaults search_domains_enabled to true and sends it, so a
+    # config that leaves it out turns it on.
+    des_search = _as_bool(desired.get('search_domains_enabled'))
+    if des_search is None:
+        des_search = True
+    cur_search = current.get('search_domains_enabled')
+    if cur_search != des_search:
+        diffs.append('search_domains_enabled: {0} \u2192 {1}'.format(cur_search, des_search))
 
     cur_domains = sorted(current.get('domains') or [])
     des_domains = sorted(desired.get('domains') or [])
@@ -275,22 +375,277 @@ def _compare_dns(current, desired, group_ids):
     return diffs
 
 
-def _compare_policy(current, desired):
-    """Compare a single policy and return list of change descriptions."""
+_RULE_VALUE_FIELDS = frozenset(('name', 'enabled', 'bidirectional', 'protocol', 'action'))
+
+
+def _resolve_peer_resource(resource, peer_ids):
+    """Turn a config rule's ``{name, type: peer}`` into the ``{id, type}`` an apply sends."""
+    if (isinstance(resource, dict) and resource.get('type') == 'peer'
+            and 'name' in resource and 'id' not in resource):
+        name = resource['name']
+        return {'id': peer_ids.get(name, name), 'type': 'peer'}
+    return resource
+
+
+def _desired_rule(rule, group_ids, peer_ids):
+    """A config rule as ``netbird_policy`` receives it from the configure role.
+
+    The role resolves group and peer names to IDs and drops empty group lists
+    before the module runs, and the module's argument parsing turns ports into
+    strings and port range bounds into numbers. A name that does not resolve
+    is kept, so it reads as a change.
+    """
+    result = dict((k, v) for k, v in rule.items() if v is not None)
+    for field in ('sources', 'destinations'):
+        if result.get(field):
+            result[field] = _resolve_group_list(result[field], group_ids)
+        else:
+            result.pop(field, None)
+    for field in ('enabled', 'bidirectional'):
+        if field in result:
+            result[field] = _as_bool(result[field])
+    if 'name' in result:
+        result['name'] = str(result['name'])
+    if 'ports' in result:
+        # A list option takes a comma-separated string or a single number
+        # too. The string is split as the argument parsing splits it, without
+        # trimming spaces.
+        ports = result['ports']
+        if isinstance(ports, str):
+            ports = ports.split(',')
+        elif not isinstance(ports, list):
+            ports = [ports]
+        result['ports'] = [str(port) for port in ports]
+    if isinstance(result.get('port_ranges'), list):
+        ranges = []
+        for port_range in result['port_ranges']:
+            if isinstance(port_range, dict):
+                port_range = dict(port_range)
+                for bound in ('start', 'end'):
+                    try:
+                        port_range[bound] = int(port_range.get(bound))
+                    except (TypeError, ValueError):
+                        pass
+            ranges.append(port_range)
+        result['port_ranges'] = ranges
+    for field in ('source_resource', 'destination_resource'):
+        if field in result:
+            result[field] = _resolve_peer_resource(result[field], peer_ids)
+    return result
+
+
+def _compare_rules(current_rules, desired_rules, group_ids, peer_ids):
+    """Compare a policy's rules the way ``netbird_policy`` does.
+
+    Rules are paired in name order and compared on the fields the module
+    compares, with the module's own normalization.
+    """
+    current_rules = [r for r in (current_rules or []) if isinstance(r, dict)]
+    desired_rules = [_desired_rule(r, group_ids, peer_ids)
+                     for r in desired_rules if isinstance(r, dict)]
+    if len(current_rules) != len(desired_rules):
+        return ['rules: {0} \u2192 {1}'.format(len(current_rules), len(desired_rules))]
+
+    # The module keeps a netbird-ssh rule's authorized_groups when the config
+    # does not state them, taking them from the existing rule of the same name.
+    desired_rules = _carry_over_authorized_groups(desired_rules, current_rules)
+
+    diffs = []
+    pairs = zip(sorted(current_rules, key=lambda r: r.get('name') or ''),
+                sorted(desired_rules, key=lambda r: r.get('name') or ''))
+    for current, desired in pairs:
+        cur = _normalize_rule(current)
+        des = _normalize_rule(desired)
+        label = cur['name'] or des['name']
+        for field in sorted(cur):
+            if cur[field] == des[field]:
+                continue
+            if field in _RULE_VALUE_FIELDS:
+                diffs.append('rule[{0}]: {1}: {2} \u2192 {3}'.format(label, field, cur[field], des[field]))
+            elif field == 'ports':
+                diffs.append('rule[{0}]: ports: {1} \u2192 {2}'.format(
+                    label, ', '.join(cur[field]) or 'none', ', '.join(des[field]) or 'none'))
+            else:
+                diffs.append('rule[{0}]: {1} changed'.format(label, field))
+    return diffs
+
+
+def _compare_policy(current, desired, group_ids=None, posture_check_ids=None, peer_ids=None):
+    """Compare a single policy and return list of change descriptions.
+
+    Follows what the configure role passes to ``netbird_policy``: description
+    and enabled always, posture checks and rules only when the config states
+    them.
+    """
+    group_ids = group_ids or {}
+    posture_check_ids = posture_check_ids or {}
+    peer_ids = peer_ids or {}
     diffs = []
 
     if (current.get('description') or '') != (desired.get('description') or ''):
         diffs.append('description changed')
 
-    if bool(current.get('enabled', True)) != bool(desired.get('enabled', True)):
-        diffs.append('enabled: {0} \u2192 {1}'.format(current.get('enabled', True), desired.get('enabled', True)))
+    cur_enabled = bool(current.get('enabled', True))
+    des_enabled = _as_bool(desired.get('enabled'))
+    if des_enabled is None:
+        des_enabled = True
+    if cur_enabled != des_enabled:
+        diffs.append('enabled: {0} \u2192 {1}'.format(cur_enabled, des_enabled))
 
-    cur_rules = len(current.get('rules') or [])
-    des_rules = len(desired.get('rules') or [])
-    if cur_rules != des_rules:
-        diffs.append('rules: {0} \u2192 {1}'.format(cur_rules, des_rules))
+    # A list that is present but null reaches the module as an empty list.
+    des_posture = desired.get('source_posture_checks') if 'source_posture_checks' in desired else False
+    if des_posture is None:
+        des_posture = []
+    if isinstance(des_posture, list):
+        cur_checks = set(_extract_ids(current.get('source_posture_checks') or []))
+        des_checks = set(posture_check_ids.get(check, check) for check in des_posture)
+        if cur_checks != des_checks:
+            diffs.append('source_posture_checks changed')
+
+    if isinstance(desired.get('rules'), list):
+        diffs.extend(_compare_rules(current.get('rules'), desired['rules'], group_ids, peer_ids))
 
     return diffs
+
+
+def _compare_group(current, desired):
+    """Compare a group on what the configure role passes to ``netbird_group``.
+
+    That is its peers, and only when the config states them.
+    """
+    if not isinstance(desired.get('peers'), list):
+        return []
+    if set(_extract_ids(current.get('peers') or [])) != set(_extract_ids(desired['peers'])):
+        return ['peers changed']
+    return []
+
+
+def _compare_posture_check(current, desired):
+    """Compare a posture check the way ``netbird_posture_check`` does.
+
+    The module defaults description to '' and sends it, so a config that
+    leaves it out clears it. Each check is compared as a whole, with null
+    checks left out.
+    """
+    diffs = []
+    if (current.get('description') or '') != (desired.get('description') or ''):
+        diffs.append('description changed')
+
+    if isinstance(desired.get('checks'), dict):
+        cur_checks = dict((k, v) for k, v in (current.get('checks') or {}).items() if v is not None)
+        des_checks = dict((k, v) for k, v in desired['checks'].items() if v is not None)
+        for name in sorted(set(cur_checks) | set(des_checks)):
+            if name not in cur_checks:
+                diffs.append('checks.{0}: + added'.format(name))
+            elif name not in des_checks:
+                diffs.append('checks.{0}: - removed'.format(name))
+            elif cur_checks[name] != des_checks[name]:
+                diffs.append('checks.{0} changed'.format(name))
+    return diffs
+
+
+def _compare_setup_key(current, desired, group_ids):
+    """Compare a setup key on the two things an existing key can have changed.
+
+    The API lets an update set ``revoked`` and ``auto_groups`` and nothing
+    else. The type, usage limit, ephemeral flag, extra DNS labels and expiry
+    are fixed when the key is created, so they are left out here:
+    ``netbird_setup_key`` does not change them either. At apply time it warns
+    about a requested type, usage limit, ephemeral flag or extra DNS labels
+    value that differs from the key's, unless the value is the option's
+    default; it never compares the expiry. A revoked key stays revoked,
+    because the API does not allow un-revoking one.
+    """
+    diffs = []
+    cur_revoked = bool(current.get('revoked', False))
+    des_revoked = _as_bool(desired.get('revoked', False))
+    if des_revoked is None:
+        des_revoked = False
+    if not cur_revoked and cur_revoked != des_revoked:
+        diffs.append('revoked: {0} \u2192 {1}'.format(cur_revoked, des_revoked))
+
+    # A list that is present but null reaches the module as an empty list.
+    des_auto_groups = desired.get('auto_groups') if 'auto_groups' in desired else False
+    if des_auto_groups is None:
+        des_auto_groups = []
+    if isinstance(des_auto_groups, list):
+        cur_groups = set(_extract_ids(current.get('auto_groups') or []))
+        des_groups = set(_resolve_group_list(des_auto_groups, group_ids))
+        if cur_groups != des_groups:
+            diffs.append('auto_groups changed')
+    return diffs
+
+
+def _record_key(record):
+    return (record.get('name') or '', record.get('type') or '')
+
+
+def _record_ttl(record):
+    ttl = record.get('ttl', 300)
+    try:
+        return int(ttl)
+    except (TypeError, ValueError):
+        return ttl
+
+
+def _compare_dns_zone(current, desired, group_ids):
+    """Compare a DNS zone on what the configure role passes to ``netbird_dns_zone``.
+
+    The role fills in enabled (true), enable_search_domain (false) and
+    distribution_groups (none) when the config leaves them out, so those are
+    compared with the same defaults. The domain and the records are compared
+    only when the config states them. Records are matched by name and type.
+    """
+    diffs = []
+    if desired.get('domain') is not None and current.get('domain') != desired['domain']:
+        diffs.append('domain: {0} \u2192 {1}'.format(current.get('domain'), desired['domain']))
+
+    for field, default in (('enabled', True), ('enable_search_domain', False)):
+        des_value = _as_bool(desired.get(field))
+        if des_value is None:
+            des_value = default
+        if current.get(field) != des_value:
+            diffs.append('{0}: {1} \u2192 {2}'.format(field, current.get(field), des_value))
+
+    cur_groups = set(_extract_ids(current.get('distribution_groups') or []))
+    des_groups = set(_resolve_group_list(desired.get('distribution_groups') or [], group_ids))
+    if cur_groups != des_groups:
+        diffs.append('distribution_groups changed')
+
+    if isinstance(desired.get('records'), list):
+        cur_records = dict((_record_key(r), r) for r in (current.get('records') or [])
+                           if isinstance(r, dict))
+        des_records = dict((_record_key(r), r) for r in desired['records'] if isinstance(r, dict))
+        for key in sorted(set(cur_records) | set(des_records)):
+            label = 'record[{0} {1}]'.format(*key)
+            if key not in cur_records:
+                diffs.append('{0}: + NEW'.format(label))
+            elif key not in des_records:
+                diffs.append('{0}: - REMOVED'.format(label))
+            else:
+                cur, des = cur_records[key], des_records[key]
+                if cur.get('content', '') != des.get('content', ''):
+                    diffs.append('{0}: content {1} \u2192 {2}'.format(
+                        label, cur.get('content', ''), des.get('content', '')))
+                if _record_ttl(cur) != _record_ttl(des):
+                    diffs.append('{0}: ttl {1} \u2192 {2}'.format(label, _record_ttl(cur), _record_ttl(des)))
+    return diffs
+
+
+def _compare_service_domain(current, desired):
+    """Compare a custom domain the way ``netbird_service_domain`` acts on one.
+
+    A different target cluster means the domain is deleted and created again.
+    Otherwise the only action is validating a domain that is not validated
+    yet, when the config asks for it.
+    """
+    des_cluster = desired.get('target_cluster')
+    if des_cluster is not None and current.get('target_cluster') != des_cluster:
+        return ['target_cluster: {0} \u2192 {1} (delete and re-create)'.format(
+            current.get('target_cluster'), des_cluster)]
+    if _as_bool(desired.get('validate')) is True and not current.get('validated', False):
+        return ['validate: will be validated']
+    return []
 
 
 def _flatten_target(target):
@@ -580,8 +935,13 @@ def netbird_diff(desired_list, current_map, resource_type='simple', **kwargs):
     Args:
         desired_list: list of desired resource dicts from YAML config
         current_map: dict mapping resource names to current API state
-        resource_type: 'network', 'dns', 'policy', 'service', or 'simple'
-        **kwargs: peer_ids, peer_id_name, group_ids, protected, key_field
+        resource_type: 'network', 'dns', 'policy', 'service', 'group',
+            'posture_check', 'setup_key', 'dns_zone', 'service_domain', an
+            agent-network type, or 'simple'. Each named type is compared on
+            the fields the configure role applies. 'simple' only tells
+            whether an item exists.
+        **kwargs: peer_ids, peer_id_name, group_ids, posture_check_ids,
+            protected, key_field
 
     Returns:
         dict with: new, changed (dict of name: [changes]), unchanged, remove, orphaned
@@ -594,6 +954,7 @@ def netbird_diff(desired_list, current_map, resource_type='simple', **kwargs):
     peer_ids = kwargs.get('peer_ids') or {}
     peer_id_name = kwargs.get('peer_id_name') or {}
     group_ids = kwargs.get('group_ids') or {}
+    posture_check_ids = kwargs.get('posture_check_ids') or {}
     provider_ids = kwargs.get('provider_ids') or {}
     guardrail_ids = kwargs.get('guardrail_ids') or {}
     protected = kwargs.get('protected') or []
@@ -619,11 +980,21 @@ def netbird_diff(desired_list, current_map, resource_type='simple', **kwargs):
         desired = desired_by_name.get(name, {})
 
         if resource_type == 'network':
-            diffs = _compare_network(current, desired, peer_ids, peer_id_name)
+            diffs = _compare_network(current, desired, peer_ids, peer_id_name, group_ids)
         elif resource_type == 'dns':
             diffs = _compare_dns(current, desired, group_ids)
         elif resource_type == 'policy':
-            diffs = _compare_policy(current, desired)
+            diffs = _compare_policy(current, desired, group_ids, posture_check_ids, peer_ids)
+        elif resource_type == 'group':
+            diffs = _compare_group(current, desired)
+        elif resource_type == 'posture_check':
+            diffs = _compare_posture_check(current, desired)
+        elif resource_type == 'setup_key':
+            diffs = _compare_setup_key(current, desired, group_ids)
+        elif resource_type == 'dns_zone':
+            diffs = _compare_dns_zone(current, desired, group_ids)
+        elif resource_type == 'service_domain':
+            diffs = _compare_service_domain(current, desired)
         elif resource_type == 'service':
             diffs = _compare_service(current, desired, group_ids)
         elif resource_type == 'an_provider':

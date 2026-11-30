@@ -574,6 +574,26 @@
         - not commit | bool
         - api_networks.data | default([]) | length > 0
 
+    # The networks list carries resource IDs only; the preview compares
+    # each resource's address, description, enabled flag and groups.
+    - name: Fetch resources for each network (preview diff)
+      ansible.builtin.uri:
+        url: "{{ netbird_api_url }}/api/networks/{{ item.id }}/resources"
+        method: GET
+        headers:
+          Authorization: "Token {{ netbird_api_token }}"
+          Accept: "application/json"
+        return_content: true
+        validate_certs: "{{ netbird_validate_certs | default(true) }}"
+      loop: "{{ api_networks.data | default([]) }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: preview_network_resources
+      no_log: true
+      when:
+        - not commit | bool
+        - api_networks.data | default([]) | length > 0
+
     - name: Fetch current DNS zones
       community.ansible_netbird.netbird_info:
         resource: dns_zones
