@@ -15,7 +15,11 @@ short_description: Manage NetBird user invites
 description:
   - Create, delete, and regenerate user invites in NetBird.
   - Invites are used to onboard new users to a NetBird account.
-  - Invites cannot be updated, only created, deleted, or regenerated.
+  - Invites cannot be updated, only created, deleted, or regenerated. When an invite for the email already exists
+    and its name, role or groups differ from the values the task states, the module warns and leaves the invite as it is.
+  - Invite links are only available on NetBird instances that use the embedded identity provider. Elsewhere,
+    including NetBird Cloud, the API answers 412. There, invite a user by creating them with
+    M(community.ansible_netbird.netbird_user) and O(community.ansible_netbird.netbird_user#module:email).
 version_added: "1.0.0"
 author:
   - NetBird (@netbirdio)
@@ -46,15 +50,15 @@ options:
     description:
       - Role to assign to the invited user.
       - The API rejects C(owner) for invites; C(billing_admin), C(network_admin) and C(auditor) are accepted.
+      - When creating an invite and this is not specified, the invite is created with the C(user) role.
     type: str
     choices: ['admin', 'user', 'network_admin', 'auditor', 'billing_admin']
-    default: user
   auto_groups:
     description:
       - List of group IDs to auto-assign to the invited user.
+      - When creating an invite and this is not specified, the invite is created with no groups.
     type: list
     elements: str
-    default: []
   expires_in:
     description:
       - Expiration time for the invite in seconds.
@@ -180,6 +184,18 @@ def find_invite_by_email(api, email):
     return None
 
 
+def differing_fields(invite, name, role, auto_groups):
+    """Names the stated options whose value is not the one the invite has."""
+    differing = []
+    if name is not None and name != invite.get('name'):
+        differing.append('name')
+    if role is not None and role != invite.get('role'):
+        differing.append('role')
+    if auto_groups is not None and sorted(auto_groups) != sorted(invite.get('auto_groups') or []):
+        differing.append('auto_groups')
+    return differing
+
+
 def run_module():
     """Main module execution."""
     argument_spec = netbird_argument_spec()
@@ -188,8 +204,8 @@ def run_module():
         invite_id=dict(type='str'),
         email=dict(type='str'),
         name=dict(type='str'),
-        role=dict(type='str', choices=['admin', 'user', 'network_admin', 'auditor', 'billing_admin'], default='user'),
-        auto_groups=dict(type='list', elements='str', default=[]),
+        role=dict(type='str', choices=['admin', 'user', 'network_admin', 'auditor', 'billing_admin']),
+        auto_groups=dict(type='list', elements='str'),
         expires_in=dict(type='int'),
         regenerate=dict(type='bool', default=False)
     )
@@ -244,6 +260,14 @@ def run_module():
         existing_invite = find_invite_by_email(api, email)
 
         if existing_invite:
+            differing = differing_fields(existing_invite, name, role, auto_groups)
+            if differing:
+                module.warn(
+                    "The invite for %s already exists and differs from the task in: %s. "
+                    "Invites cannot be updated, so it was left as it is. To apply the change, "
+                    "delete the invite and create it again, which issues a new link."
+                    % (email, ', '.join(differing))
+                )
             if regenerate:
                 # Regenerate the invite token
                 if not module.check_mode:
@@ -267,8 +291,8 @@ def run_module():
                 invite, _unused = api.create_user_invite(
                     email=email,
                     name=name,
-                    role=role,
-                    auto_groups=auto_groups,
+                    role=role or 'user',
+                    auto_groups=auto_groups or [],
                     expires_in=expires_in
                 )
                 result['invite'] = invite

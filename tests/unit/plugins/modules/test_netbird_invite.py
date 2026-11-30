@@ -50,6 +50,7 @@ class ValidatedModule:
     def __init__(self, params, argument_spec, **kwargs):
         self.check_mode = params.pop('_check_mode', False)
         self.exit_kwargs = None
+        self.warnings = []
         self.fail_kwargs = None
         rules = dict((k, kwargs[k]) for k in (
             'mutually_exclusive', 'required_together', 'required_one_of', 'required_if', 'required_by')
@@ -70,7 +71,7 @@ class ValidatedModule:
         raise _Exit()
 
     def warn(self, msg):
-        pass
+        self.warnings.append(msg)
 
 
 def run_module(monkeypatch, params, invites=None, check_mode=False):
@@ -160,6 +161,67 @@ class TestCreateInvite:
         assert module.fail_kwargs is None, module.fail_kwargs
         assert writes == []
         assert module.exit_kwargs['changed'] is True
+
+    def test_role_and_groups_default_when_unstated(self, monkeypatch):
+        module, writes = run_module(
+            monkeypatch, {'email': 'new@example.test', 'name': 'New User'})
+        assert module.fail_kwargs is None, module.fail_kwargs
+        assert writes == [
+            ('POST', '/api/users/invites',
+             {'email': 'new@example.test', 'name': 'New User', 'role': 'user',
+              'auto_groups': []}),
+        ]
+
+
+GROUPED_ADMIN = dict(INVITE, role='admin', auto_groups=['g-1', 'g-2'])
+
+
+class TestExistingInviteThatDiffers:
+
+    def test_warns_and_names_the_fields_that_differ(self, monkeypatch):
+        module, writes = run_module(
+            monkeypatch,
+            {'email': INVITE['email'], 'name': 'Existing User', 'role': 'admin',
+             'auto_groups': ['g-1']},
+            invites=[INVITE])
+        assert module.fail_kwargs is None, module.fail_kwargs
+        assert writes == []
+        assert module.exit_kwargs['changed'] is False
+        assert len(module.warnings) == 1
+        assert 'role, auto_groups' in module.warnings[0]
+        assert 'name' not in module.warnings[0].split('differs')[1].split('.')[0]
+
+    def test_warns_when_only_the_name_differs(self, monkeypatch):
+        module, writes = run_module(
+            monkeypatch, {'email': INVITE['email'], 'name': 'Another Name'},
+            invites=[INVITE])
+        assert writes == []
+        assert len(module.warnings) == 1
+        assert 'name' in module.warnings[0]
+
+    def test_unstated_options_are_not_compared(self, monkeypatch):
+        module, writes = run_module(
+            monkeypatch, {'email': INVITE['email']}, invites=[GROUPED_ADMIN])
+        assert module.fail_kwargs is None, module.fail_kwargs
+        assert writes == []
+        assert module.warnings == []
+
+    def test_group_order_is_not_a_difference(self, monkeypatch):
+        module, writes = run_module(
+            monkeypatch,
+            {'email': INVITE['email'], 'role': 'admin', 'auto_groups': ['g-2', 'g-1']},
+            invites=[GROUPED_ADMIN])
+        assert writes == []
+        assert module.warnings == []
+
+    def test_regeneration_also_warns(self, monkeypatch):
+        module, writes = run_module(
+            monkeypatch,
+            {'email': INVITE['email'], 'role': 'auditor', 'regenerate': True},
+            invites=[INVITE])
+        assert writes == [('POST', '/api/users/invites/invite-1/regenerate', {})]
+        assert len(module.warnings) == 1
+        assert 'role' in module.warnings[0]
 
 
 class TestRegenerateInvite:
