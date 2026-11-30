@@ -52,7 +52,7 @@ options:
       - When creating a user and this is not specified, the user is created with the C(user) role.
       - When updating an existing user and this is not specified, the current role is preserved.
     type: str
-    choices: ['admin', 'user', 'owner', 'network_admin', 'auditor']
+    choices: ['admin', 'user', 'owner', 'network_admin', 'auditor', 'billing_admin']
   auto_groups:
     description:
       - List of group IDs to auto-assign to peers registered by this user.
@@ -236,7 +236,7 @@ def run_module():
         user_id=dict(type='str'),
         email=dict(type='str'),
         name=dict(type='str'),
-        role=dict(type='str', choices=['admin', 'user', 'owner', 'network_admin', 'auditor']),
+        role=dict(type='str', choices=['admin', 'user', 'owner', 'network_admin', 'auditor', 'billing_admin']),
         auto_groups=dict(type='list', elements='str'),
         is_service_user=dict(type='bool', default=False),
         is_blocked=dict(type='bool'),

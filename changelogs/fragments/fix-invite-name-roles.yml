@@ -1,0 +1,7 @@
+bugfixes:
+  - netbird_invite - creating an invite without ``name`` now fails in the module with a clear message, before the create request is sent. The API requires a name for an invite.
+  - netbird_invite - ``role`` now accepts ``network_admin``, ``auditor`` and ``billing_admin`` in addition to ``admin`` and ``user``.
+  - netbird_invite - when an invite for the email already exists and its ``name``, ``role`` or ``auto_groups`` differ from the values the task states, the module now warns and names the fields, instead of reporting the invite as unchanged without comment
+    (https://github.com/netbirdio/ansible-netbird/issues/108).
+  - netbird_user - ``role`` now accepts ``billing_admin`` where the NetBird API supports it
+    (https://github.com/netbirdio/ansible-netbird/issues/100).

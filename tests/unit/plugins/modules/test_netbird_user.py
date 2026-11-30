@@ -158,6 +158,15 @@ class TestRoleIsKeptWhenUnstated:
         assert writes == []
         assert module.exit_kwargs['changed'] is False
 
+    def test_billing_admin_role_is_sent_on_update(self, monkeypatch):
+        module, writes = run_module(
+            monkeypatch, {'user_id': 'user-1', 'role': 'billing_admin'}, users=[ADMIN])
+        assert module.fail_kwargs is None, module.fail_kwargs
+        assert writes == [
+            ('PUT', '/api/users/user-1',
+             {'role': 'billing_admin', 'auto_groups': ['g-1'], 'is_blocked': False}),
+        ]
+
 
 class TestBlockedIsKeptWhenUnstated:
 
@@ -217,6 +226,17 @@ class TestCreate:
             ('POST', '/api/users',
              {'role': 'admin', 'auto_groups': [], 'is_service_user': True,
               'name': 'robot'}),
+        ]
+
+    @pytest.mark.parametrize('role', ['billing_admin', 'network_admin', 'auditor'])
+    def test_supported_roles_are_created(self, monkeypatch, role):
+        module, writes = run_module(
+            monkeypatch, {'email': 'new@example.test', 'role': role})
+        assert module.fail_kwargs is None, module.fail_kwargs
+        assert writes == [
+            ('POST', '/api/users',
+             {'role': role, 'auto_groups': [], 'is_service_user': False,
+              'email': 'new@example.test'}),
         ]
 
 

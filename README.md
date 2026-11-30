@@ -112,7 +112,7 @@ export NETBIRD_API_TOKEN="your-personal-access-token"
 
 ### netbird_user
 
-Manage NetBird users (regular and service users). When updating an existing user, omitting `auto_groups` preserves the current group assignments rather than clearing them.
+Manage NetBird users (regular and service users). When updating an existing user, omitting `auto_groups` preserves the current group assignments rather than clearing them. Supported roles are `owner`, `admin`, `user`, `network_admin`, `auditor`, and `billing_admin`.
 
 ```yaml
 # Create a regular user
@@ -605,7 +605,7 @@ Manage NetBird identity providers.
 
 ### netbird_invite
 
-Manage NetBird user invites.
+Manage NetBird user invites. Creating an invite requires `name`. Invite roles are `admin`, `user`, `network_admin`, `auditor`, and `billing_admin`; `owner` is not accepted for invites. Invite links need the embedded identity provider; on NetBird Cloud, invite a user with `netbird_user` and an `email` instead. An existing invite cannot be changed: if it differs from the task, the module warns and leaves it as it is.
 
 ```yaml
 # Create a user invite
