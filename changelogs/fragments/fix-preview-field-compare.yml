@@ -9,3 +9,6 @@ bugfixes:
     (https://github.com/netbirdio/ansible-netbird/issues/103).
   - preview - a network's resources and a nameserver group's ``search_domains_enabled`` are compared
     (https://github.com/netbirdio/ansible-netbird/issues/103).
+  - preview - a network's description and routers, and a nameserver group's description, are no longer reported as
+    changed when the config leaves them out. An apply only sends them when the config states them
+    (https://github.com/netbirdio/ansible-netbird/issues/109).

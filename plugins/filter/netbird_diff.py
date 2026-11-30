@@ -241,15 +241,18 @@ def _compare_network(current, desired, peer_ids, peer_id_name, group_ids=None):
     """Compare a single network (including routers and resources) and return list of change descriptions."""
     diffs = []
 
-    # Description
+    # Description and routers are sent only when the config states them, so
+    # one that is left out is not a change.
     cur_desc = current.get('description') or ''
-    des_desc = desired.get('description') or ''
-    if cur_desc != des_desc:
+    des_desc = desired.get('description')
+    if des_desc is not None and cur_desc != des_desc:
         diffs.append('description: "{0}" \u2192 "{1}"'.format(cur_desc, des_desc))
 
     # Routers — match by resolved peer name (handles both UUID and name in API)
     current_routers = current.get('routers') or []
     desired_routers = desired.get('routers') or []
+    if desired.get('routers') is None:
+        current_routers = []
 
     cr_by_label = {}
     for cr in current_routers:
@@ -331,7 +334,9 @@ def _compare_dns(current, desired, group_ids):
     """Compare a single DNS nameserver group and return list of change descriptions."""
     diffs = []
 
-    if (current.get('description') or '') != (desired.get('description') or ''):
+    # Sent only when the config states it.
+    if (desired.get('description') is not None
+            and (current.get('description') or '') != desired['description']):
         diffs.append('description changed')
 
     if bool(current.get('enabled', True)) != bool(desired.get('enabled', True)):

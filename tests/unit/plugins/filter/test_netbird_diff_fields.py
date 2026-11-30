@@ -338,6 +338,42 @@ class TestNameserverSearchDomains:
                        self.CURRENT) == ['search_domains_enabled: False → True']
 
 
+class TestOptionsLeftOutOfTheConfig:
+    """The apply sends these only when the config states them."""
+
+    NETWORK = {'id': 'n-1', 'name': 'office', 'description': 'HQ', 'resources': [],
+               'routers': [{'id': 'r-1', 'peer': 'peer-1', 'metric': 9999,
+                            'masquerade': True, 'enabled': True}]}
+    NSGROUP = dict(TestNameserverSearchDomains.CURRENT, description='main resolver')
+    PEERS = {'peer_ids': {'gw': 'peer-1'}, 'peer_id_name': {'peer-1': 'gw'}}
+
+    def nsgroup(self, **fields):
+        item = {'name': 'office', 'domains': ['corp.example.com'],
+                'nameservers': [{'ip': '10.0.0.53'}]}
+        item.update(fields)
+        return item
+
+    def test_network_description_and_routers_left_out(self):
+        assert compare('network', {'name': 'office'}, self.NETWORK, **self.PEERS) == []
+
+    def test_network_description_stated_as_empty(self):
+        item = {'name': 'office', 'description': ''}
+        assert compare('network', item, self.NETWORK, **self.PEERS) == [
+            'description: "HQ" \u2192 ""']
+
+    def test_network_routers_stated_as_empty(self):
+        item = {'name': 'office', 'routers': []}
+        assert compare('network', item, self.NETWORK, **self.PEERS) == [
+            'router[gw]: - REMOVED']
+
+    def test_nameserver_group_description_left_out(self):
+        assert compare('dns', self.nsgroup(), self.NSGROUP) == []
+
+    def test_nameserver_group_description_stated_as_empty(self):
+        assert compare('dns', self.nsgroup(description=''), self.NSGROUP) == [
+            'description changed']
+
+
 class TestUnknownType:
 
     def test_simple_type_still_only_checks_existence(self):
