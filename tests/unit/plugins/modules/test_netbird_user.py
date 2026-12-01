@@ -45,6 +45,15 @@ ADMIN = {
     'is_blocked': False,
 }
 
+SERVICE_USER = {
+    'id': 'user-3',
+    'name': 'ci',
+    'role': 'user',
+    'auto_groups': [],
+    'is_service_user': True,
+    'is_blocked': False,
+}
+
 BLOCKED = {
     'id': 'user-2',
     'email': 'blocked@example.test',
@@ -89,11 +98,14 @@ class ValidatedModule:
         pass
 
 
-def run_module(monkeypatch, params, users=None, check_mode=False):
+def run_module(monkeypatch, params, users=None, check_mode=False, stores_blocked=True):
     """Drive netbird_user.main(), returning ``(module, writes)``.
 
     ``users`` is what ``GET /api/users`` returns. ``writes`` lists every
-    non-GET request as ``(method, endpoint, body)``.
+    non-GET request as ``(method, endpoint, body)``. With ``stores_blocked``
+    false the server answers every write with ``is_blocked: false``, as
+    NetBird Cloud does for a service user; with ``None`` the answer carries
+    no blocked state.
     """
     users = copy.deepcopy(users or [])
     writes = []
@@ -112,7 +124,12 @@ def run_module(monkeypatch, params, users=None, check_mode=False):
             assert endpoint == '/api/users', endpoint
             return copy.deepcopy(users), 200
         writes.append((method, endpoint, copy.deepcopy(data)))
-        return dict(data or {}, id='user-new'), 200
+        answer = dict(data or {}, id='user-new')
+        if stores_blocked is None:
+            answer['is_blocked'] = None
+        elif not stores_blocked:
+            answer['is_blocked'] = False
+        return answer, 200
 
     monkeypatch.setattr(netbird_user, 'AnsibleModule', module_factory)
     monkeypatch.setattr(NetBirdAPI, '_request', fake_request)
@@ -193,6 +210,44 @@ class TestBlockedIsKeptWhenUnstated:
             ('PUT', '/api/users/user-2',
              {'role': 'user', 'auto_groups': ['g-1'], 'is_blocked': False}),
         ]
+
+
+class TestBlockedThatTheServerDoesNotStore:
+    """NetBird Cloud answers a request to block a service user with success
+    and leaves the user active. The module reads the answer and fails rather
+    than report a change on every run."""
+
+    def test_blocking_fails_when_the_answer_is_not_blocked(self, monkeypatch):
+        module, writes = run_module(
+            monkeypatch, {'user_id': 'user-3', 'is_blocked': True},
+            users=[SERVICE_USER], stores_blocked=False)
+        assert writes == [
+            ('PUT', '/api/users/user-3',
+             {'role': 'user', 'auto_groups': [], 'is_blocked': True}),
+        ]
+        assert module.exit_kwargs is None
+        assert 'is_blocked' in module.fail_kwargs['msg']
+
+    def test_blocking_succeeds_when_the_answer_is_blocked(self, monkeypatch):
+        module, writes = run_module(
+            monkeypatch, {'user_id': 'user-3', 'is_blocked': True}, users=[SERVICE_USER])
+        assert module.fail_kwargs is None, module.fail_kwargs
+        assert module.exit_kwargs['changed'] is True
+        assert module.exit_kwargs['user']['is_blocked'] is True
+
+    def test_an_unstated_is_blocked_is_not_checked(self, monkeypatch):
+        module, writes = run_module(
+            monkeypatch, {'user_id': 'user-2', 'role': 'admin'},
+            users=[BLOCKED], stores_blocked=False)
+        assert module.fail_kwargs is None, module.fail_kwargs
+        assert module.exit_kwargs['changed'] is True
+
+    def test_an_answer_without_a_blocked_state_is_not_a_failure(self, monkeypatch):
+        module, writes = run_module(
+            monkeypatch, {'user_id': 'user-3', 'is_blocked': True},
+            users=[SERVICE_USER], stores_blocked=None)
+        assert module.fail_kwargs is None, module.fail_kwargs
+        assert module.exit_kwargs['changed'] is True
 
 
 class TestCheckMode:

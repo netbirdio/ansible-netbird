@@ -138,6 +138,15 @@ def find_token_by_name(api, user_id, name):
     return find_one_by_name(api, tokens, name, "tokens for this user")
 
 
+def find_token_by_id(api, user_id, token_id):
+    """Find a token by id for a specific user."""
+    tokens, _unused = api.list_tokens(user_id)
+    for token in (tokens or []):
+        if token.get('id') == token_id:
+            return token
+    return None
+
+
 def run_module():
     """Main module execution."""
     argument_spec = netbird_argument_spec()
@@ -181,19 +190,16 @@ def run_module():
 
     try:
         if state == 'absent':
+            # Look the token up first: one that is already gone is no change.
             if token_id:
+                existing_token = find_token_by_id(api, user_id, token_id)
+            else:
+                existing_token = find_token_by_name(api, user_id, name)
+            if existing_token:
                 if not module.check_mode:
-                    api.delete_token(user_id, token_id)
+                    api.delete_token(user_id, existing_token['id'])
                 result['changed'] = True
                 result['msg'] = 'Token deleted successfully'
-            elif name:
-                # Find token by name to delete
-                existing_token = find_token_by_name(api, user_id, name)
-                if existing_token:
-                    if not module.check_mode:
-                        api.delete_token(user_id, existing_token['id'])
-                    result['changed'] = True
-                    result['msg'] = 'Token deleted successfully'
             module.exit_json(**result)
 
         # state == 'present'

@@ -51,7 +51,10 @@ options:
     type: bool
   approval_required:
     description:
-      - Whether approval is required for the peer.
+      - Set to V(false) to approve a peer that is waiting for approval.
+      - The API does not put an approved peer back to waiting, so V(true)
+        for an approved peer fails. V(true) for a peer that is still waiting
+        is no change.
     type: bool
   ip:
     description:
@@ -254,6 +257,14 @@ def run_module():
             'approval_required': module.params['approval_required'],
             'ip': module.params['ip']
         }
+
+        # The API answers this request with success and leaves the peer
+        # approved, so it would be reported as a change on every run.
+        if update_params['approval_required'] and existing_peer.get('approval_required') is False:
+            module.fail_json(
+                msg=f"approval_required: true cannot be applied: peer {peer_id} is "
+                    "already approved, and the API only lets a pending peer be "
+                    "approved (approval_required: false)")
 
         if peer_needs_update(existing_peer, update_params):
             # The API resets these four to an empty name / false when the
