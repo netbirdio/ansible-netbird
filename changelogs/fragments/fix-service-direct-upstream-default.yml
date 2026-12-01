@@ -5,8 +5,8 @@ bugfixes:
     instead of through its tunnel, so a peer or resource target answered
     ``504`` on a private-mode proxy cluster, and the create failed on any
     other cluster. A new target is now created with the API's default, off,
-    and an existing target (same ``target_id``, ``port`` and ``path``) keeps
-    the value it has. A new ``cluster`` target
+    and an existing target (same ``target_id``, ``port`` and ``path``, and
+    same ``host`` for a subnet target) keeps the value it has. A new ``cluster`` target
     still gets ``true``, which the API requires. A task that relied on the
     old default to create a directly dialed target must now state
     ``direct_upstream=true``, and a target created with the old default

@@ -342,8 +342,9 @@ netbird_service_domains:
   what a peer target and most resource targets need. A proxy cluster that is
   not in private mode refuses `true`. A target without `direct_upstream` is
   created with it off and, once it exists, keeps the value it has, for as long
-  as its `target_id`, `port` and `path` stay the same. The export always
-  writes it.
+  as its `target_id`, `port` and `path` stay the same (and its `host`, for a
+  subnet target). A new `cluster` target is the exception: it is created with
+  `true`, which the API requires. The export always writes it.
 - `access_action` (`inherit`, `bypass` or `block`) sets authentication per
   path on HTTP services. It needs NetBird management v0.81.0 or later, with
   every reverse proxy in the service's cluster upgraded. A target without
