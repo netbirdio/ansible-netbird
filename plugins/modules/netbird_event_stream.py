@@ -16,16 +16,16 @@ description:
   - Create, update, and delete event-streaming integrations that send
     activity events to a SIEM or log sink.
   - The server sends a test request to the target when an integration is
-    created, and rejects the integration if that request fails, so the target
-    must be reachable from the NetBird server.
+    created, and when an update leaves it enabled. It rejects the request if
+    that test fails, so the target must be reachable from the NetBird server.
   - This is a NetBird Cloud and Enterprise feature. A self-hosted Community
     server answers 404 for the endpoint and the module then fails with a
     message saying the feature is not available on this server.
-  - An integration has no name. It is addressed by C(integration_id) when
-    given. Otherwise it is matched on C(platform) plus C(config.url) when the
-    task states a C(url), or on C(platform) alone when it does not. If more
-    than one integration matches, the module fails instead of choosing one.
-  - The API masks secret config values as C(****) when it returns an
+  - An integration has no name and the server keeps one per platform. It is
+    addressed by O(integration_id) when given, otherwise by O(platform). If
+    more than one integration of a platform exists, the module fails instead
+    of choosing one.
+  - The API masks secret config values with C(****) when it returns an
     integration, so secrets are never compared. See O(secret_config).
 version_added: "1.6.0"
 author:
@@ -40,16 +40,14 @@ options:
   integration_id:
     description:
       - Numeric identifier of the integration, as returned by the API.
-      - When given, the integration is addressed by this id and no matching on
-        C(platform) or C(url) takes place.
-      - Required to manage one of several integrations that share a platform
-        and URL.
+      - When given, the integration is addressed by this id and not looked
+        up by O(platform).
     type: int
   platform:
     description:
       - Event-streaming platform.
       - Required to create an integration and to find one without
-        O(integration_id).
+        O(integration_id). The server keeps one integration per platform.
       - Immutable after creation. Giving a different platform together with
         O(integration_id) fails the task.
     type: str
@@ -66,7 +64,10 @@ options:
       - Every value is a string. For C(generic_http), C(headers) is a JSON
         object written as a string, in the form C({"header-name":"header-value"}).
       - Keys the task does not name keep their current value on update.
-      - A key whose current value the API returns masked is not compared.
+      - The API masks C(generic_http) header values inside C(headers). For
+        such a value only the header names are compared, so a changed header
+        value alone is not detected. A value masked as a whole is not
+        compared at all.
       - Required to create an integration, together with or instead of
         O(secret_config).
     type: dict
@@ -79,9 +80,7 @@ options:
         not detected and does not make the task report C(changed). The values
         are sent on create and whenever the task updates the integration for
         another reason.
-      - If the API replaces the whole config on update rather than merging it,
-        secrets the task leaves out of O(secret_config) are lost on that
-        update, so keep stating them in tasks that can update.
+      - Keys the task does not name keep their stored value on update.
     type: dict
 extends_documentation_fragment:
   - community.ansible_netbird.netbird
@@ -116,13 +115,11 @@ EXAMPLES = r'''
     integration_id: 7
     enabled: false
 
-- name: Remove the integration for a URL
+- name: Remove the generic HTTP integration
   community.ansible_netbird.netbird_event_stream:
     api_url: "https://api.netbird.io"
     api_token: "{{ netbird_token }}"
     platform: generic_http
-    config:
-      url: "https://siem.example.com/netbird-events"
     state: absent
 '''
 
@@ -150,6 +147,8 @@ msg:
   sample: Integration deleted successfully
 '''
 
+import json
+
 from ansible.module_utils.basic import AnsibleModule
 from ansible_collections.community.ansible_netbird.plugins.module_utils.netbird_api import (
     NetBirdAPI,
@@ -167,8 +166,40 @@ UNAVAILABLE_MSG = (
 
 
 def is_masked(value):
-    """True for the placeholder the API returns instead of a secret value."""
-    return isinstance(value, str) and value != '' and set(value) == {'*'}
+    """True when the API put its mask in ``value``, as a whole or in part.
+
+    A secret comes back as ``****``; generic_http headers come back as a JSON
+    object whose values are masked, some only in part (``Bearer ****``).
+    """
+    return isinstance(value, str) and MASK in value
+
+
+def _json_object(value):
+    """``value`` parsed as a JSON object, or None when it is not one."""
+    try:
+        parsed = json.loads(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def value_differs(current, desired):
+    """Compare one stated config value against the current one.
+
+    A masked current value cannot be compared. When both sides are JSON
+    objects the keys still can be, and so can any value the API left unmasked.
+    """
+    if not is_masked(current):
+        return current != desired
+    current_obj, desired_obj = _json_object(current), _json_object(desired)
+    if current_obj is None or desired_obj is None:
+        return False
+    if set(current_obj) != set(desired_obj):
+        return True
+    return any(
+        not is_masked(current_obj[key]) and current_obj[key] != desired_obj[key]
+        for key in desired_obj
+    )
 
 
 def scrub(integration, secrets):
@@ -183,53 +214,42 @@ def scrub(integration, secrets):
 
 
 def config_differs(current, desired):
-    """Compare stated non-secret config against the current one.
-
-    Keys whose current value is masked cannot be compared and are skipped.
-    """
+    """True when a stated non-secret config value differs from the current one."""
     current = current or {}
-    for key, value in desired.items():
-        if key not in current:
-            return True
-        if is_masked(current[key]):
-            continue
-        if current[key] != value:
-            return True
-    return False
+    return any(
+        key not in current or value_differs(current[key], value)
+        for key, value in desired.items()
+    )
 
 
 def build_body(params, current=None):
-    """Build the request body.
+    """Build the request body from the config the task states.
 
-    Current config keys the task did not state are carried over, except
-    masked ones: the mask is not the secret and must never be sent back.
+    The server merges config per key on update, so current values are not
+    sent back: a masked one is not the secret and would replace it.
     """
     current = current or {}
-    config = {k: v for k, v in (current.get('config') or {}).items() if not is_masked(v)}
-    config.update(params.get('config') or {})
+    config = dict(params.get('config') or {})
     config.update(params.get('secret_config') or {})
     if params.get('enabled') is not None:
         enabled = params['enabled']
     else:
         enabled = current.get('enabled', True)
-    return {
+    body = {
         'platform': current.get('platform') or params.get('platform'),
         'enabled': enabled,
-        'config': config,
     }
+    if config or not current:
+        body['config'] = config
+    return body
 
 
 def find_matches(integrations, params):
-    """Integrations matching the platform and, when stated, the config url."""
-    url = (params.get('config') or {}).get('url')
-    matches = []
-    for item in integrations or []:
-        if item.get('platform') != params.get('platform'):
-            continue
-        if url is not None and (item.get('config') or {}).get('url') != url:
-            continue
-        matches.append(item)
-    return matches
+    """Integrations of the stated platform. The server keeps one per platform."""
+    return [
+        item for item in integrations or []
+        if item.get('platform') == params.get('platform')
+    ]
 
 
 def run_module():
@@ -300,9 +320,9 @@ def run_module():
             matches = find_matches(list_all(), params)
             if len(matches) > 1:
                 module.fail_json(msg=(
-                    "found %d event-streaming integrations matching the platform and url -- refusing "
-                    "to guess which one was meant. Address the intended one with integration_id."
-                    % len(matches)
+                    "found %d %s event-streaming integrations -- refusing to guess which one "
+                    "was meant. Address the intended one with integration_id."
+                    % (len(matches), params.get('platform'))
                 ))
             existing = matches[0] if matches else None
 
@@ -330,7 +350,9 @@ def run_module():
             if not needs_update:
                 exit_with(integration=existing)
             if module.check_mode:
-                exit_with(changed=True, integration=dict(existing, **desired))
+                predicted = dict(existing, enabled=desired['enabled'])
+                predicted['config'] = dict(existing.get('config') or {}, **desired.get('config', {}))
+                exit_with(changed=True, integration=predicted)
             updated, _unused = api.update_event_stream(existing['id'], desired)
             exit_with(changed=True, integration=updated)
 
@@ -342,10 +364,11 @@ def run_module():
             exit_with(changed=True, integration=desired)
 
         created, _unused = api.create_event_stream(desired)
-        # The spec leaves it open whether POST honours "enabled", so make sure.
+        # The server creates an integration enabled whatever the request says.
         if isinstance(created, dict) and created.get('id') is not None \
                 and created.get('enabled') is not None and bool(created['enabled']) != desired['enabled']:
-            created, _unused = api.update_event_stream(created['id'], desired)
+            created, _unused = api.update_event_stream(
+                created['id'], {'platform': desired['platform'], 'enabled': desired['enabled']})
         exit_with(changed=True, integration=created)
 
     except NetBirdAPIError as e:

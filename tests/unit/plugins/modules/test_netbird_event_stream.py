@@ -3,9 +3,10 @@
 # GNU General Public License v3.0+ (see LICENSE or https://www.gnu.org/licenses/gpl-3.0.txt)
 """Unit tests for the netbird_event_stream module.
 
-An integration has no name, so it is matched on ``integration_id`` or, failing
-that, on ``platform`` plus ``config.url``. The API masks secret config values
-as ``****`` on read, so those are never compared and never reported.
+An integration has no name and the server keeps one per platform, so it is
+addressed by ``integration_id`` or by ``platform``. The API masks secret config
+values on read -- as ``****``, or inside the generic_http headers JSON -- so
+those are never compared, never sent back and never reported.
 
 The module runs through ``main()`` with the real argument spec; only the API
 client is faked, so no request is made.
@@ -34,6 +35,9 @@ EXISTING = {
     'updated_at': '2026-01-01T00:00:00Z',
     'config': {'url': 'https://events.invalid/', 'auth_header': '****', 'body_template': '{}'},
 }
+
+MASKED_HEADERS = '{"Authorization":"Bearer ****","X-Source":"****"}'
+WITH_HEADERS = dict(EXISTING, config={'url': 'https://events.invalid/', 'headers': MASKED_HEADERS})
 
 BASE_PARAMS = {
     'api_url': 'https://api.example.test',
@@ -144,10 +148,10 @@ class TestCreate:
         })]
         assert module.exit_kwargs['changed'] is True
 
-    def test_a_different_url_is_a_different_integration(self, monkeypatch):
+    def test_another_platform_does_not_match(self, monkeypatch):
         module, calls = run_module(monkeypatch, {
-            'platform': 'generic_http',
-            'config': {'url': 'https://other.invalid/'},
+            'platform': 'datadog',
+            'config': {'api_url': 'https://api.datadoghq.eu'},
         }, existing=[EXISTING])
         assert [c[0] for c in calls] == ['create']
 
@@ -164,8 +168,7 @@ class TestCreate:
             'config': {'url': 'https://events.invalid/'},
         })
         assert [c[0] for c in calls] == ['create', 'update']
-        assert calls[1][1] == 99
-        assert calls[1][2]['enabled'] is False
+        assert calls[1][1:] == (99, {'platform': 'generic_http', 'enabled': False})
 
 
 class TestIdempotence:
@@ -198,8 +201,65 @@ class TestIdempotence:
         assert calls == []
         assert module.exit_kwargs['changed'] is False
 
+    def test_masked_headers_with_the_same_names_are_no_change(self, monkeypatch):
+        """Header values come back masked inside the JSON; the names still match."""
+        module, calls = run_module(monkeypatch, {
+            'platform': 'generic_http',
+            'config': {
+                'url': 'https://events.invalid/',
+                'headers': json.dumps({'X-Source': 'ansible', 'Authorization': SECRET}),
+            },
+        }, existing=[WITH_HEADERS])
+        assert calls == []
+        assert module.exit_kwargs['changed'] is False
+
+    def test_a_masked_value_that_is_not_json_is_not_compared(self, monkeypatch):
+        existing = dict(EXISTING, config={'url': 'https://events.invalid/', 'auth_header': 'Bearer ****'})
+        module, calls = run_module(monkeypatch, {
+            'platform': 'generic_http',
+            'config': {'auth_header': 'Bearer other'},
+        }, existing=[existing])
+        assert calls == []
+
 
 class TestUpdate:
+
+    def test_another_url_updates_the_platforms_integration(self, monkeypatch):
+        """One integration per platform: a new url is an update, not a create."""
+        module, calls = run_module(monkeypatch, {
+            'platform': 'generic_http',
+            'config': {'url': 'https://other.invalid/'},
+        }, existing=[EXISTING])
+        assert calls == [('update', 7, {
+            'platform': 'generic_http',
+            'enabled': True,
+            'config': {'url': 'https://other.invalid/'},
+        })]
+
+    def test_another_header_name_updates(self, monkeypatch):
+        headers = json.dumps({'X-Other': 'ansible'})
+        module, calls = run_module(monkeypatch, {
+            'platform': 'generic_http',
+            'config': {'headers': headers},
+        }, existing=[WITH_HEADERS])
+        assert calls == [('update', 7, {
+            'platform': 'generic_http',
+            'enabled': True,
+            'config': {'headers': headers},
+        })]
+
+    def test_masked_values_are_never_sent_back(self, monkeypatch):
+        """An update the task states no config for sends none: the server keeps it."""
+        module, calls = run_module(monkeypatch, {'integration_id': 7, 'enabled': False}, existing=[WITH_HEADERS])
+        assert calls == [('update', 7, {'platform': 'generic_http', 'enabled': False})]
+        assert '****' not in json.dumps(calls)
+
+    def test_only_stated_config_keys_are_sent(self, monkeypatch):
+        module, calls = run_module(monkeypatch, {
+            'platform': 'generic_http',
+            'config': {'url': 'https://other.invalid/'},
+        }, existing=[WITH_HEADERS])
+        assert calls[0][2]['config'] == {'url': 'https://other.invalid/'}
 
     def test_a_changed_returned_field_updates_and_keeps_the_rest(self, monkeypatch):
         module, calls = run_module(monkeypatch, {
@@ -215,11 +275,7 @@ class TestUpdate:
 
     def test_enabled_change_updates(self, monkeypatch):
         module, calls = run_module(monkeypatch, {'integration_id': 7, 'enabled': False}, existing=[EXISTING])
-        assert calls == [('update', 7, {
-            'platform': 'generic_http',
-            'enabled': False,
-            'config': {'url': 'https://events.invalid/', 'body_template': '{}'},
-        })]
+        assert calls == [('update', 7, {'platform': 'generic_http', 'enabled': False})]
 
     def test_the_secret_rides_along_when_an_update_happens(self, monkeypatch):
         module, calls = run_module(monkeypatch, {
@@ -254,8 +310,7 @@ class TestAbsent:
     def test_already_missing_is_no_change(self, monkeypatch):
         module, calls = run_module(monkeypatch, {
             'state': 'absent',
-            'platform': 'generic_http',
-            'config': {'url': 'https://gone.invalid/'},
+            'platform': 'datadog',
         }, existing=[EXISTING])
         assert calls == []
         assert module.exit_kwargs['changed'] is False
@@ -332,6 +387,19 @@ class TestCheckMode:
         module, calls = run_module(monkeypatch, {'integration_id': 7, 'enabled': False}, existing=[EXISTING], check_mode=True)
         assert calls == []
         assert module.exit_kwargs['changed'] is True
+
+    def test_update_predicts_the_merged_integration_without_the_secret(self, monkeypatch):
+        module, calls = run_module(monkeypatch, {
+            'integration_id': 7,
+            'enabled': False,
+            'config': {'url': 'https://other.invalid/'},
+            'secret_config': {'auth_header': SECRET},
+        }, existing=[EXISTING], check_mode=True)
+        predicted = module.exit_kwargs['integration']
+        assert predicted['enabled'] is False
+        assert predicted['config'] == {
+            'url': 'https://other.invalid/', 'auth_header': '****', 'body_template': '{}'}
+        assert SECRET not in json.dumps(module.exit_kwargs)
 
     def test_delete_sends_nothing(self, monkeypatch):
         module, calls = run_module(monkeypatch, {'state': 'absent', 'integration_id': 7}, existing=[EXISTING], check_mode=True)

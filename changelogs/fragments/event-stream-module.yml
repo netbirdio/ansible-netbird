@@ -1,6 +1,6 @@
 minor_changes:
   - netbird_event_stream - new module to create, update and delete
-    event-streaming integrations (Cloud and Enterprise). Integrations are
-    matched on ``integration_id`` or on ``platform`` plus ``config.url``, and
-    secret config values go in the ``no_log`` option ``secret_config``
+    event-streaming integrations (Cloud and Enterprise). An integration is
+    addressed by ``integration_id`` or by ``platform``, and secret config
+    values go in the ``no_log`` option ``secret_config``
     (https://github.com/netbirdio/ansible-netbird/issues/77).
