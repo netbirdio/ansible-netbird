@@ -484,5 +484,84 @@ class TestCreateDefaults:
         assert writes == []
 
 
+class TestDnsRoute:
+    """The API takes exactly one of ``network`` and ``domains``."""
+
+    DNS_TASK = dict(BASE_TASK, network_id='apps', domains=['app.example.com'],
+                    peer_groups=['g-routers'], groups=['g-dist'], enabled=False)
+
+    def test_create_with_domains_and_no_network(self, monkeypatch):
+        module, writes = run_module(monkeypatch, self.DNS_TASK)
+        assert module.fail_kwargs is None, module.fail_kwargs
+        assert writes == [('POST', '/api/routes', {
+            'network_id': 'apps',
+            'domains': ['app.example.com'],
+            'description': '',
+            'metric': 9999,
+            'masquerade': True,
+            'enabled': False,
+            'groups': ['g-dist'],
+            'keep_route': False,
+            'peer_groups': ['g-routers'],
+        })]
+        assert module.exit_kwargs['changed'] is True
+
+    def test_create_in_check_mode_sends_nothing(self, monkeypatch):
+        module, writes = run_module(monkeypatch, self.DNS_TASK, check_mode=True)
+        assert module.fail_kwargs is None, module.fail_kwargs
+        assert writes == []
+        assert module.exit_kwargs['changed'] is True
+
+    def test_the_same_task_again_changes_nothing(self, monkeypatch):
+        """The API reports a placeholder network for a DNS route."""
+        route = {'id': 'route-9', 'network_id': 'apps', 'network': '192.0.2.0/32',
+                 'network_type': 'Domain', 'domains': ['app.example.com'],
+                 'description': '', 'peer_groups': ['g-routers'], 'metric': 9999,
+                 'masquerade': True, 'enabled': False, 'groups': ['g-dist'],
+                 'keep_route': False, 'access_control_groups': []}
+        module, writes = run_module(monkeypatch, self.DNS_TASK, routes=[route])
+        assert writes == []
+        assert module.exit_kwargs['changed'] is False
+
+    def test_create_with_neither_is_refused_naming_both(self, monkeypatch):
+        task = dict(self.DNS_TASK)
+        del task['domains']
+        module, writes = run_module(monkeypatch, task)
+        assert 'network' in module.fail_kwargs['msg']
+        assert 'domains' in module.fail_kwargs['msg']
+        assert writes == []
+
+    def test_create_with_empty_domains_is_refused(self, monkeypatch):
+        module, writes = run_module(monkeypatch, dict(self.DNS_TASK, domains=[]))
+        assert 'domains' in module.fail_kwargs['msg']
+        assert writes == []
+
+    def test_create_with_both_is_refused_before_any_request(self, monkeypatch):
+        task = dict(self.DNS_TASK, network='10.0.0.0/24')
+        module, writes = run_module(monkeypatch, task)
+        assert 'only one of network and domains' in module.fail_kwargs['msg']
+        assert writes == []
+
+    def test_an_update_with_both_is_refused_before_any_request(self, monkeypatch):
+        task = dict(BASE_TASK, route_id='route-2', network='10.0.0.0/24',
+                    domains=['app.example.com'])
+        module, writes = run_module(monkeypatch, task, routes=[CUSTOM_ROUTE])
+        assert 'only one of network and domains' in module.fail_kwargs['msg']
+        assert writes == []
+
+    def test_both_are_refused_in_check_mode_too(self, monkeypatch):
+        task = dict(self.DNS_TASK, network='10.0.0.0/24')
+        module, writes = run_module(monkeypatch, task, check_mode=True)
+        assert 'only one of network and domains' in module.fail_kwargs['msg']
+
+    def test_a_network_with_empty_domains_is_still_a_network_route(self, monkeypatch):
+        task = dict(BASE_TASK, network_id='office', network='10.0.0.0/24',
+                    domains=[], peer_id='peer-1', groups=['g-dist'])
+        module, writes = run_module(monkeypatch, task)
+        assert module.fail_kwargs is None, module.fail_kwargs
+        assert writes[0][2]['network'] == '10.0.0.0/24'
+        assert 'domains' not in writes[0][2]
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

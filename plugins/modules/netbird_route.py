@@ -39,6 +39,7 @@ options:
   network:
     description:
       - Network CIDR (e.g., "10.0.0.0/24").
+      - A new route needs either this or O(domains). A task that gives both fails.
       - When updating a route, an unstated network keeps the route's current network.
     type: str
   description:
@@ -96,6 +97,7 @@ options:
   domains:
     description:
       - List of domains for DNS routing.
+      - A new route needs either this or O(network). A task that gives both fails.
       - When updating a route, an unstated list keeps the route's current
         domains, or its current network when it has no domains.
     type: list
@@ -160,6 +162,19 @@ EXAMPLES = r'''
     metric: 100
     masquerade: true
     enabled: true
+    groups:
+      - "developers-group-id"
+    state: present
+
+- name: Create a DNS route
+  community.ansible_netbird.netbird_route:
+    api_url: "https://netbird.example.com"
+    api_token: "{{ netbird_token }}"
+    network_id: "apps-route"
+    domains:
+      - "app.example.com"
+    peer_groups:
+      - "gateway-group-id"
     groups:
       - "developers-group-id"
     state: present
@@ -368,6 +383,11 @@ def run_module():
             module.exit_json(**result)
 
         # state == 'present'
+        # The API takes exactly one of the two and answers 422 to both.
+        if module.params['network'] and module.params['domains']:
+            module.fail_json(msg="Give only one of network and domains; a route is either "
+                                 "a network route or a DNS route")
+
         if existing_route:
             # update_route only sends the keys it is given a non-None value
             # for, and the route PUT is full-replace, so passing None straight
@@ -458,8 +478,8 @@ def run_module():
             # Create new route
             if not network_id:
                 module.fail_json(msg="network_id is required when creating a new route")
-            if not module.params['network']:
-                module.fail_json(msg="network is required when creating a new route")
+            if not module.params['network'] and not module.params['domains']:
+                module.fail_json(msg="Either network or domains is required when creating a new route")
             if not module.params['peer_id'] and not module.params['peer_groups']:
                 module.fail_json(msg="Either peer_id or peer_groups is required when creating a new route")
 
