@@ -81,11 +81,13 @@ class ValidatedModule:
         pass
 
 
-def run_module(monkeypatch, params, check_mode=False):
+def run_module(monkeypatch, params, check_mode=False, peer=None, expect_failure=False):
     """Drive netbird_peer.main(), returning ``(module, writes)``.
 
-    ``writes`` lists every non-GET request as ``(method, endpoint, body)``.
+    ``peer`` overrides fields of the existing peer. ``writes`` lists every
+    non-GET request as ``(method, endpoint, body)``.
     """
+    current = dict(existing_peer(), **(peer or {}))
     writes = []
     holder = {}
 
@@ -99,9 +101,9 @@ def run_module(monkeypatch, params, check_mode=False):
         def _request(self, method, endpoint, data=None, params=None):
             if method == 'GET':
                 assert endpoint == '/api/peers/peer-1'
-                return existing_peer(), 200
+                return dict(current), 200
             writes.append((method, endpoint, data))
-            return dict(existing_peer(), **(data or {})), 200
+            return dict(current, **(data or {})), 200
 
     monkeypatch.setattr(netbird_peer, 'AnsibleModule', module_factory)
     monkeypatch.setattr(netbird_peer, 'NetBirdAPI', RecordingAPI)
@@ -110,7 +112,8 @@ def run_module(monkeypatch, params, check_mode=False):
         netbird_peer.main()
 
     module = holder['module']
-    assert module.fail_kwargs is None, module.fail_kwargs
+    if not expect_failure:
+        assert module.fail_kwargs is None, module.fail_kwargs
     return module, writes
 
 
@@ -155,16 +158,6 @@ class TestUnstatedOptionsAreKept:
             'ip': '100.64.0.9',
         })]
 
-    def test_changing_only_approval_required_keeps_every_other_option(self, monkeypatch):
-        module, writes = run_module(monkeypatch, {'approval_required': True})
-        assert writes == [('PUT', '/api/peers/peer-1', {
-            'name': 'web-01',
-            'ssh_enabled': True,
-            'login_expiration_enabled': True,
-            'inactivity_expiration_enabled': True,
-            'approval_required': True,
-        })]
-
 
 class TestNoChange:
 
@@ -185,4 +178,53 @@ class TestNoChange:
     def test_check_mode_reports_a_change_without_sending_it(self, monkeypatch):
         module, writes = run_module(monkeypatch, {'ssh_enabled': False}, check_mode=True)
         assert writes == []
+        assert module.exit_kwargs['changed'] is True
+
+
+class TestApprovalRequired:
+    """The API only lets a pending peer be approved. It answers a request to
+    put an approved peer back to pending with success and leaves the peer
+    approved, so the module refuses that request itself."""
+
+    def test_approving_a_pending_peer_keeps_every_other_option(self, monkeypatch):
+        module, writes = run_module(
+            monkeypatch, {'approval_required': False}, peer={'approval_required': True})
+        assert writes == [('PUT', '/api/peers/peer-1', {
+            'name': 'web-01',
+            'ssh_enabled': True,
+            'login_expiration_enabled': True,
+            'inactivity_expiration_enabled': True,
+            'approval_required': False,
+        })]
+        assert module.exit_kwargs['changed'] is True
+
+    def test_requiring_approval_for_an_approved_peer_fails_and_sends_nothing(self, monkeypatch):
+        module, writes = run_module(
+            monkeypatch, {'approval_required': True}, expect_failure=True)
+        assert writes == []
+        assert 'approval_required' in module.fail_kwargs['msg']
+        assert 'pending' in module.fail_kwargs['msg']
+
+    def test_it_fails_in_check_mode_too(self, monkeypatch):
+        module, writes = run_module(
+            monkeypatch, {'approval_required': True}, check_mode=True, expect_failure=True)
+        assert writes == []
+        assert 'approval_required' in module.fail_kwargs['msg']
+
+    def test_other_options_in_the_same_task_are_not_applied(self, monkeypatch):
+        module, writes = run_module(
+            monkeypatch, {'name': 'web-02', 'approval_required': True}, expect_failure=True)
+        assert writes == []
+        assert module.fail_kwargs is not None
+
+    def test_a_pending_peer_declared_pending_is_no_change(self, monkeypatch):
+        module, writes = run_module(
+            monkeypatch, {'approval_required': True}, peer={'approval_required': True})
+        assert writes == []
+        assert module.exit_kwargs['changed'] is False
+
+    def test_a_peer_whose_approval_state_is_unknown_is_not_refused(self, monkeypatch):
+        module, writes = run_module(
+            monkeypatch, {'approval_required': True}, peer={'approval_required': None})
+        assert [w[2]['approval_required'] for w in writes] == [True]
         assert module.exit_kwargs['changed'] is True

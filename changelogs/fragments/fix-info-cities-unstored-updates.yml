@@ -1,0 +1,15 @@
+bugfixes:
+  - netbird_info - ``resource=cities`` lists the cities of the country given
+    in ``country_code``. The option was documented but nothing read it
+    (https://github.com/netbirdio/ansible-netbird/issues/118).
+  - netbird_peer - ``approval_required=true`` for an approved peer now fails
+    in the module. The API accepts the request and leaves the peer approved,
+    so the task reported a change on every run
+    (https://github.com/netbirdio/ansible-netbird/issues/119).
+  - netbird_user - the task fails when the API answers an update without the
+    requested ``is_blocked`` value, instead of reporting a change on every
+    run. NetBird Cloud does not block service users
+    (https://github.com/netbirdio/ansible-netbird/issues/120).
+  - netbird_token - ``state=absent`` with ``token_id`` reports no change for
+    a token that is already gone, in a real run and in check mode, instead
+    of failing (https://github.com/netbirdio/ansible-netbird/issues/121).

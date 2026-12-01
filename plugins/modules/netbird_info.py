@@ -30,11 +30,13 @@ options:
         C(page_size), C(total_records), and C(total_pages). Only the
         first page is returned; loop with increasing page numbers in your
         playbook to fetch all pages.
+      - C(cities) lists the cities of the country given in O(country_code).
+        It was added in version 1.6.0.
     type: str
     choices: ['accounts', 'users', 'peers', 'groups', 'setup_keys', 'policies',
               'networks', 'routes', 'dns_nameservers', 'dns_zones',
               'dns_settings', 'posture_checks', 'events', 'countries',
-              'current_user', 'identity_providers', 'invites',
+              'cities', 'current_user', 'identity_providers', 'invites',
               'services', 'service_domains', 'proxy_clusters',
               'an_settings', 'an_providers', 'an_catalog_providers',
               'an_policies', 'an_guardrails', 'an_budget_rules',
@@ -48,8 +50,9 @@ options:
     type: bool
   country_code:
     description:
-      - Country code for listing cities.
-      - Only applicable when resource is 'cities'.
+      - Two-letter code of the country whose cities are listed, as returned
+        by O(resource=countries).
+      - Required when O(resource=cities), and only used then.
     type: str
   page:
     description:
@@ -134,6 +137,14 @@ EXAMPLES = r'''
     resource: countries
   register: countries_info
 
+- name: Get the cities of a country for geo-location
+  community.ansible_netbird.netbird_info:
+    api_url: "https://netbird.example.com"
+    api_token: "{{ netbird_token }}"
+    resource: cities
+    country_code: DE
+  register: cities_info
+
 - name: List agent-network providers
   community.ansible_netbird.netbird_info:
     api_url: "https://netbird.example.com"
@@ -195,7 +206,8 @@ def run_module():
             choices=['accounts', 'users', 'peers', 'groups', 'setup_keys',
                      'policies', 'networks', 'routes', 'dns_nameservers',
                      'dns_zones', 'dns_settings', 'posture_checks', 'events',
-                     'countries', 'current_user', 'identity_providers', 'invites',
+                     'countries', 'cities', 'current_user', 'identity_providers',
+                     'invites',
                      'services', 'service_domains', 'proxy_clusters',
                      'an_settings', 'an_providers', 'an_catalog_providers',
                      'an_policies', 'an_guardrails', 'an_budget_rules',
@@ -270,6 +282,11 @@ def run_module():
             data, _unused = api.list_events()
         elif resource == 'countries':
             data, _unused = api.list_countries()
+        elif resource == 'cities':
+            country_code = module.params['country_code']
+            if not country_code:
+                module.fail_json(msg="country_code is required when resource is cities")
+            data, _unused = api.list_cities_by_country(country_code)
         elif resource == 'identity_providers':
             data, _unused = api.list_identity_providers()
         elif resource == 'invites':

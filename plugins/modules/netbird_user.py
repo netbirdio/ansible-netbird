@@ -68,6 +68,8 @@ options:
     description:
       - If set to true, the user is blocked and cannot use the system.
       - When updating an existing user and this is not specified, the current blocked state is preserved.
+      - The task fails when the API answers the update without the requested blocked state.
+        NetBird Cloud does not block service users.
     type: bool
   action:
     description:
@@ -348,6 +350,18 @@ def run_module():
                         auto_groups=effective_auto_groups,
                         is_blocked=effective_is_blocked
                     )
+                    # Some servers answer a block they do not apply with
+                    # success, so the answer is read rather than trusted.
+                    answered = user.get('is_blocked') if isinstance(user, dict) else None
+                    if is_blocked is not None and answered is not None and answered != is_blocked:
+                        module.fail_json(
+                            msg=f"is_blocked: {str(is_blocked).lower()} was sent for user "
+                                f"{existing_user['id']}, but the API answered with "
+                                f"is_blocked: {str(answered).lower()}; this server does "
+                                "not change the blocked state of this user",
+                            # role and auto_groups went out in the same request
+                            changed=user_needs_update(existing_user, user),
+                            user=user)
                     result['user'] = user
                 else:
                     result['user'] = existing_user
