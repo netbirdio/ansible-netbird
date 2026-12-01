@@ -457,19 +457,20 @@ def sync_routers(api, module, network_id, desired_routers):
         peer, peer_groups_tuple = key
         peer_groups = list(peer_groups_tuple) if peer_groups_tuple else None
 
+        router_fields = dict(
+            peer_id=peer if peer else None,
+            peer_groups=peer_groups,
+            metric=desired.get('metric', 9999),
+            masquerade=desired.get('masquerade', True),
+            enabled=desired.get('enabled', True)
+        )
+
         if key in current_by_key:
             current = current_by_key[key]
             if router_needs_update(current, desired):
                 if not module.check_mode:
                     updated, _unused = api.update_network_router(
-                        network_id,
-                        current['id'],
-                        peer_id=peer if peer else None,
-                        peer_groups=peer_groups,
-                        metric=desired.get('metric', 9999),
-                        masquerade=desired.get('masquerade', True),
-                        enabled=desired.get('enabled', True)
-                    )
+                        network_id, current['id'], **router_fields)
                     final_routers.append(updated)
                 else:
                     final_routers.append(current)
@@ -479,14 +480,13 @@ def sync_routers(api, module, network_id, desired_routers):
         else:
             # Create new router
             if not module.check_mode:
-                created, _unused = api.create_network_router(
-                    network_id,
-                    peer_id=peer if peer else None,
-                    peer_groups=peer_groups,
-                    metric=desired.get('metric', 9999),
-                    masquerade=desired.get('masquerade', True),
-                    enabled=desired.get('enabled', True)
-                )
+                created, _unused = api.create_network_router(network_id, **router_fields)
+                # The API creates every router enabled, whatever the request
+                # says; only an update honours the option. Without this a
+                # router declared disabled routes traffic until the next run.
+                if router_needs_update(created, desired):
+                    created, _unused = api.update_network_router(
+                        network_id, created['id'], **router_fields)
                 final_routers.append(created)
             changed = True
 

@@ -731,7 +731,6 @@ class NetBirdAPI:
         """Create a new route."""
         data = {
             'network_id': network_id,
-            'network': network,
             'description': description,
             'metric': metric,
             'masquerade': masquerade,
@@ -739,6 +738,9 @@ class NetBirdAPI:
             'groups': groups or [],
             'keep_route': keep_route
         }
+        # The API takes exactly one of network and domains.
+        if network:
+            data['network'] = network
         if peer_id:
             data['peer'] = peer_id
         if peer_groups:

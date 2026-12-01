@@ -1,0 +1,12 @@
+bugfixes:
+  - netbird_network - a router declared with ``enabled=false`` is now disabled
+    by the run that creates it. The API creates every router enabled, so the
+    router stayed enabled until the task ran a second time
+    (https://github.com/netbirdio/ansible-netbird/issues/116).
+  - netbird_route - a route can now be created with ``domains`` and no
+    ``network``. A task that gives both fails in the module instead of at the
+    API, and a new route with neither names both options
+    (https://github.com/netbirdio/ansible-netbird/issues/117).
+  - export role - a DNS route is exported with its ``domains`` only, without
+    the placeholder ``network`` the API reports for it
+    (https://github.com/netbirdio/ansible-netbird/issues/117).

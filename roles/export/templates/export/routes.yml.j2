@@ -6,6 +6,9 @@
 # Note: This uses the deprecated routes API. Consider migrating to networks.
 #
 # Reference: https://docs.netbird.io/api/resources/routes
+#
+# A DNS route is written with its domains only: the network the API reports
+# for it is a placeholder.
 
 netbird_routes:
 {% for route in routes_data.data | selectattr('network_id', 'defined') | sort(attribute='network_id') %}
@@ -13,10 +16,11 @@ netbird_routes:
 {% if route.description is defined and route.description is not none and route.description | length > 0 %}
     description: "{{ route.description }}"
 {% endif %}
-{% if route.network is defined and route.network is not none and route.network | length > 0 %}
+{% set has_domains = route.domains is defined and route.domains is not none and route.domains | length > 0 %}
+{% if not has_domains and route.network is defined and route.network is not none and route.network | length > 0 %}
     network: "{{ route.network }}"
 {% endif %}
-{% if route.domains is defined and route.domains is not none and route.domains | length > 0 %}
+{% if has_domains %}
     domains:
 {% for domain in route.domains %}
       - "{{ domain }}"
