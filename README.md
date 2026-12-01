@@ -493,6 +493,29 @@ zone's `domain`; a zone can also be addressed by `domain` alone.
     state: present
 ```
 
+### netbird_event_stream
+
+Manage event-streaming integrations (activity events to a SIEM or log sink).
+A NetBird Cloud and Enterprise feature: a self-hosted Community server does
+not provide it and the module fails with a clear message. An integration has
+no name and the server keeps one per platform, so it is addressed by
+`integration_id` or by `platform`. Secret values go in
+`secret_config`: they are never logged, and because the API returns them
+masked, a changed secret alone is not detected.
+
+```yaml
+- name: Send activity events to an HTTP endpoint
+  community.ansible_netbird.netbird_event_stream:
+    api_url: "https://api.netbird.io"
+    api_token: "{{ netbird_token }}"
+    platform: generic_http
+    config:
+      url: "https://siem.example.com/netbird-events"
+    secret_config:
+      headers: "{{ {'Authorization': 'Bearer ' ~ siem_token} | to_json }}"
+    state: present
+```
+
 ### netbird_posture_check
 
 Manage NetBird posture checks for security compliance.
