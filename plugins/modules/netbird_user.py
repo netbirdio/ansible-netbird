@@ -359,6 +359,8 @@ def run_module():
                                 f"{existing_user['id']}, but the API answered with "
                                 f"is_blocked: {str(answered).lower()}; this server does "
                                 "not change the blocked state of this user",
+                            # role and auto_groups went out in the same request
+                            changed=user_needs_update(existing_user, user),
                             user=user)
                     result['user'] = user
                 else:

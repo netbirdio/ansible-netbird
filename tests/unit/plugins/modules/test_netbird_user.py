@@ -227,6 +227,15 @@ class TestBlockedThatTheServerDoesNotStore:
         ]
         assert module.exit_kwargs is None
         assert 'is_blocked' in module.fail_kwargs['msg']
+        assert module.fail_kwargs['changed'] is False
+
+    def test_a_role_applied_with_the_refused_block_is_reported_as_a_change(self, monkeypatch):
+        module, writes = run_module(
+            monkeypatch, {'user_id': 'user-3', 'role': 'admin', 'is_blocked': True},
+            users=[SERVICE_USER], stores_blocked=False)
+        assert 'is_blocked' in module.fail_kwargs['msg']
+        assert module.fail_kwargs['changed'] is True
+        assert module.fail_kwargs['user']['role'] == 'admin'
 
     def test_blocking_succeeds_when_the_answer_is_blocked(self, monkeypatch):
         module, writes = run_module(
