@@ -129,7 +129,7 @@ class TestRemainingPayload:
         assert payload['path'] == '/'
         assert payload['protocol'] == 'http'
         assert payload['enabled'] is True
-        assert payload['options']['direct_upstream'] is True
+        assert 'direct_upstream' not in payload['options']
         assert payload['options']['skip_tls_verify'] is False
 
 
@@ -965,7 +965,7 @@ class TestUpdateKeepsUnmanagedSettings:
         kind, _result = run_validated(monkeypatch, api, task)
         assert kind is Exit
         assert update_body(api)['targets'][0]['options'] == {
-            'direct_upstream': True, 'skip_tls_verify': False, 'proxy_protocol': False,
+            'skip_tls_verify': False, 'proxy_protocol': False,
             'path_rewrite': 'preserve',
         }
 
@@ -990,6 +990,116 @@ class TestUpdateKeepsUnmanagedSettings:
         assert 'access_restrictions' not in body
         assert 'header_auths' not in body['auth']
         assert 'custom_headers' not in body['targets'][0]['options']
+
+
+def peer_task_target(**overrides):
+    """A peer target as a task writes it, direct_upstream left out."""
+    t = {'target_id': 'peer-1', 'target_type': 'peer', 'port': 8080, 'protocol': 'http'}
+    t.update(overrides)
+    return t
+
+
+def tunnel_service(**options):
+    """A service whose one peer target has the given options stored."""
+    return {
+        'id': 'svc-1', 'domain': 'app.example.com', 'name': 'app.example.com',
+        'mode': 'http', 'private': True, 'enabled': True, 'listen_port': 0,
+        'pass_host_header': False, 'rewrite_redirects': False, 'access_groups': ['grp-1'],
+        'targets': [
+            {'target_id': 'peer-1', 'target_type': 'peer', 'host': '100.64.0.10', 'port': 8080,
+             'path': '/', 'protocol': 'http', 'enabled': True,
+             'options': dict({'path_rewrite': 'preserve'}, **options)},
+        ],
+    }
+
+
+def created_body(api):
+    creates = [c for c in api.calls if c[0] == 'create']
+    assert len(creates) == 1, api.calls
+    return creates[0][1]
+
+
+class TestDirectUpstreamLeftOut:
+    """The API's default for direct_upstream is false: the proxy reaches the
+    target through its tunnel. A task that leaves the option out must not turn
+    it on, and must not change what an existing target has stored."""
+
+    def test_a_new_target_is_sent_without_it(self, monkeypatch):
+        api = FakeAPI([], supported=True)
+        run_validated(monkeypatch, api, {'targets': [peer_task_target()]})
+        assert 'direct_upstream' not in created_body(api)['targets'][0]['options']
+
+    @pytest.mark.parametrize('value', [True, False])
+    def test_a_stated_value_is_sent(self, monkeypatch, value):
+        api = FakeAPI([], supported=True)
+        run_validated(monkeypatch, api, {'targets': [peer_task_target(direct_upstream=value)]})
+        assert created_body(api)['targets'][0]['options']['direct_upstream'] is value
+
+    @pytest.mark.parametrize('mode', ['http', 'tcp'])
+    def test_a_new_cluster_target_gets_true(self, monkeypatch, mode):
+        """A cluster target is dialed directly; the API requires it there."""
+        api = FakeAPI([], supported=True)
+        cluster = {'target_id': 'cluster-1', 'target_type': 'cluster', 'host': '10.0.0.1',
+                   'port': 8080, 'protocol': 'http' if mode == 'http' else 'tcp'}
+        run_validated(monkeypatch, api, {'mode': mode, 'targets': [cluster]})
+        assert created_body(api)['targets'][0]['options']['direct_upstream'] is True
+
+    def test_a_cluster_target_can_still_state_false(self, monkeypatch):
+        api = FakeAPI([], supported=True)
+        cluster = {'target_id': 'cluster-1', 'target_type': 'cluster', 'host': '10.0.0.1',
+                   'port': 8080, 'direct_upstream': False}
+        run_validated(monkeypatch, api, {'targets': [cluster]})
+        assert created_body(api)['targets'][0]['options']['direct_upstream'] is False
+
+    def test_a_tunnel_dialed_target_is_not_a_change(self, monkeypatch):
+        """The regression: the default turned it on at the next run."""
+        api = FakeAPI([tunnel_service()], supported=True)
+        _unused, result = run_validated(monkeypatch, api, {'targets': [peer_task_target()]})
+        assert writes(api) == []
+        assert result['changed'] is False
+
+    def test_a_directly_dialed_target_is_not_a_change_either(self, monkeypatch):
+        api = FakeAPI([tunnel_service(direct_upstream=True)], supported=True)
+        _unused, result = run_validated(monkeypatch, api, {'targets': [peer_task_target()]})
+        assert writes(api) == []
+        assert result['changed'] is False
+
+    def test_an_update_for_another_reason_keeps_true(self, monkeypatch):
+        api = FakeAPI([tunnel_service(direct_upstream=True)], supported=True)
+        run_validated(monkeypatch, api, {'enabled': False, 'targets': [peer_task_target()]})
+        assert update_body(api)['targets'][0]['options']['direct_upstream'] is True
+
+    def test_an_update_for_another_reason_keeps_it_off(self, monkeypatch):
+        api = FakeAPI([tunnel_service()], supported=True)
+        run_validated(monkeypatch, api, {'enabled': False, 'targets': [peer_task_target()]})
+        assert not update_body(api)['targets'][0]['options'].get('direct_upstream')
+
+    def test_stating_false_turns_it_off(self, monkeypatch):
+        api = FakeAPI([tunnel_service(direct_upstream=True)], supported=True)
+        _unused, result = run_validated(
+            monkeypatch, api, {'targets': [peer_task_target(direct_upstream=False)]})
+        assert update_body(api)['targets'][0]['options']['direct_upstream'] is False
+        assert result['changed'] is True
+
+    def test_stating_true_turns_it_on(self, monkeypatch):
+        api = FakeAPI([tunnel_service()], supported=True)
+        run_validated(monkeypatch, api, {'targets': [peer_task_target(direct_upstream=True)]})
+        assert update_body(api)['targets'][0]['options']['direct_upstream'] is True
+
+    def test_a_target_added_to_a_service_is_sent_without_it(self, monkeypatch):
+        api = FakeAPI([tunnel_service(direct_upstream=True)], supported=True)
+        run_validated(monkeypatch, api, {'targets': [
+            peer_task_target(), peer_task_target(target_id='peer-2', path='/two')]})
+        by_id = dict((t['target_id'], t['options']) for t in update_body(api)['targets'])
+        assert by_id['peer-1']['direct_upstream'] is True
+        assert 'direct_upstream' not in by_id['peer-2']
+
+    def test_a_target_whose_port_changes_is_a_new_target(self, monkeypatch):
+        """Targets are told apart by target_id, port and path, so this one
+        has no stored value to keep and gets the API's default."""
+        api = FakeAPI([tunnel_service(direct_upstream=True)], supported=True)
+        run_validated(monkeypatch, api, {'targets': [peer_task_target(port=9090)]})
+        assert 'direct_upstream' not in update_body(api)['targets'][0]['options']
 
 
 if __name__ == "__main__":

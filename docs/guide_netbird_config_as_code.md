@@ -337,10 +337,13 @@ netbird_service_domains:
 
 - `access_groups` and `bearer_auth.distribution_groups` take group names.
   `target_id` takes the network resource ID; copy it from an export.
-- `direct_upstream` defaults to `true` (dial the backend from the proxy's host
-  network). Set it to `false` for targets the proxy reaches through the
-  tunnel. A proxy cluster that is not in private mode refuses `true`. The
-  export always writes it.
+- `direct_upstream: true` makes the proxy dial the backend from its own host
+  network; `false` makes it reach the target through the tunnel, which is
+  what a peer target and most resource targets need. A proxy cluster that is
+  not in private mode refuses `true`. A target without `direct_upstream` is
+  created with it off and, once it exists, keeps the value it has, for as long
+  as its `target_id`, `port` and `path` stay the same. The export always
+  writes it.
 - `access_action` (`inherit`, `bypass` or `block`) sets authentication per
   path on HTTP services. It needs NetBird management v0.81.0 or later, with
   every reverse proxy in the service's cluster upgraded. A target without
@@ -355,9 +358,14 @@ netbird_service_domains:
   them.
 
 > **Upgrading from 1.4.x:** re-export after upgrading. Exports from earlier
-> versions leave out `direct_upstream` when it is false, so applying them
-> switches those targets to direct dialing (the preview now shows this), and
-> they carry no `access_action`.
+> versions leave out `direct_upstream` when it is false and carry no
+> `access_action`.
+
+> **Upgrading from 1.5.x or earlier:** a target that leaves `direct_upstream`
+> out is no longer sent with `true`. Targets created that way keep `true`
+> until a config states otherwise, so a peer or resource target that times
+> out (`504`) needs `direct_upstream: false` stated once. A config that relied
+> on the old default for a new target must now state `direct_upstream: true`.
 
 ### Agent Network
 

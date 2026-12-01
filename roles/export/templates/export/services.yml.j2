@@ -63,9 +63,9 @@ netbird_services:
         target_id: "{{ target.target_id }}"
         target_type: "{{ target.target_type | default('subnet') }}"
         enabled: {{ target.enabled | default(true) | lower }}
-{# direct_upstream is always written: the API omits it when false, but
-   netbird_service defaults it to true, so leaving it out flipped every
-   tunnel-dialed target to direct on apply. #}
+{# direct_upstream is always written: the API omits it when false, and a
+   target that leaves it out keeps whatever the server has, so only a stated
+   value makes an apply restore how the target was dialed at export time. #}
 {% set opts = target.options | default({}, true) %}
         direct_upstream: {{ opts.direct_upstream | default(false, true) | bool | lower }}
 {% if opts.skip_tls_verify | default(false) %}

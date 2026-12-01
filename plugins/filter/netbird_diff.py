@@ -29,8 +29,12 @@ _TARGET_OPTIONS = ('direct_upstream', 'skip_tls_verify', 'path_rewrite',
 _TARGET_BOOL_OPTIONS = frozenset(('direct_upstream', 'skip_tls_verify',
                                   'proxy_protocol'))
 # What netbird_service sends for a target option the config leaves out.
-_MODULE_TARGET_DEFAULTS = {'direct_upstream': True, 'skip_tls_verify': False,
+# ``direct_upstream`` is not among them: left out, a target keeps the value
+# it has, so there is nothing to compare.
+_MODULE_TARGET_DEFAULTS = {'skip_tls_verify': False,
                            'proxy_protocol': False, 'enabled': True}
+# The boolean target options a config can state.
+_CONFIG_TARGET_BOOLS = _TARGET_BOOL_OPTIONS | frozenset(('enabled',))
 
 
 def _normalize(value):
@@ -670,11 +674,12 @@ def _flatten_target(target):
     every API target one) omits a boolean when it is false. A config target
     (``netbird_service`` input, which has no ``options`` key) gets the module's
     defaults for absent keys, because those are what an apply sends: a config
-    that leaves out ``direct_upstream`` applies it as true, so the preview has
-    to show that change rather than skip the key. The same goes for
-    ``enabled``: left out, the module applies it as true, which re-enables a
-    disabled target. An explicit null is left as is -- the module rejects it
-    -- so it reads as a change.
+    that leaves out ``enabled`` applies it as true, which re-enables a
+    disabled target, so the preview has to show that change rather than skip
+    the key. An explicit null is left as is -- the module rejects it -- so it
+    reads as a change. ``direct_upstream`` has no module default: left out or
+    null, the target keeps the value it has, so the key is dropped and not
+    compared.
     """
     flat = {k: v for k, v in target.items() if k != 'options'}
     if 'options' in target:
@@ -691,6 +696,9 @@ def _flatten_target(target):
     else:
         for key, default in _MODULE_TARGET_DEFAULTS.items():
             flat.setdefault(key, default)
+        if flat.get('direct_upstream') is None:
+            flat.pop('direct_upstream', None)
+        for key in sorted(k for k in _CONFIG_TARGET_BOOLS if k in flat):
             # The module's argument parsing converts quoted and numeric
             # booleans ("off", "yes", 1, 0) with this same check; anything it
             # would reject is left as is, so it reads as a change rather than
