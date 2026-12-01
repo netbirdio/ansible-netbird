@@ -32,6 +32,10 @@ options:
         playbook to fetch all pages.
       - C(cities) lists the cities of the country given in O(country_code).
         It was added in version 1.6.0.
+      - C(an_agent_config) returns a dict with what the user the API token
+        belongs to needs to point a local AI tool at the agent network. It
+        holds C(configured), the C(endpoint) and the C(providers) and models
+        that user's own policies allow. It was added in version 1.6.0.
     type: str
     choices: ['accounts', 'users', 'peers', 'groups', 'setup_keys', 'policies',
               'networks', 'routes', 'dns_nameservers', 'dns_zones',
@@ -41,7 +45,7 @@ options:
               'an_settings', 'an_providers', 'an_catalog_providers',
               'an_policies', 'an_guardrails', 'an_budget_rules',
               'an_access_logs', 'an_access_log_sessions',
-              'an_usage_overview', 'an_consumption']
+              'an_usage_overview', 'an_consumption', 'an_agent_config']
     required: true
   service_user:
     description:
@@ -164,6 +168,13 @@ EXAMPLES = r'''
   #   access_logs.data.total_records — total entry count
   #   access_logs.data.total_pages   — calculated page count
 
+- name: Get the agent-network connection config of the token's user
+  community.ansible_netbird.netbird_info:
+    api_url: "https://netbird.example.com"
+    api_token: "{{ netbird_token }}"
+    resource: an_agent_config
+  register: agent_config
+
 - name: Get agent-network usage overview
   community.ansible_netbird.netbird_info:
     api_url: "https://netbird.example.com"
@@ -212,7 +223,8 @@ def run_module():
                      'an_settings', 'an_providers', 'an_catalog_providers',
                      'an_policies', 'an_guardrails', 'an_budget_rules',
                      'an_access_logs', 'an_access_log_sessions',
-                     'an_usage_overview', 'an_consumption']
+                     'an_usage_overview', 'an_consumption',
+                     'an_agent_config']
         ),
         service_user=dict(type='bool'),
         country_code=dict(type='str'),
@@ -317,6 +329,8 @@ def run_module():
             data, _unused = api.get_an_usage_overview()
         elif resource == 'an_consumption':
             data, _unused = api.get_an_consumption()
+        elif resource == 'an_agent_config':
+            data, _unused = api.get_an_agent_config()
         else:
             module.fail_json(msg=f"Unknown resource type: {resource}")
 

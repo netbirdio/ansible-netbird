@@ -6,6 +6,7 @@ action_groups:
     - netbird_account
     - netbird_an_budget_rule
     - netbird_an_guardrail
+    - netbird_an_model_info
     - netbird_an_policy
     - netbird_an_provider
     - netbird_an_settings

@@ -13,12 +13,11 @@ DOCUMENTATION = r'''
 module: netbird_an_settings
 short_description: Manage NetBird agent-network settings
 description:
-  - View and update agent-network settings in NetBird
+  - View, update and remove agent-network settings in NetBird
     (C(/api/agent-network/settings)).
   - Configure log collection, prompt collection, PII redaction,
     and access log retention for the agent network.
-  - This is an account-level singleton resource; only C(state=present)
-    is supported (no create or delete).
+  - This is an account-level singleton resource.
   - On management builds that require bootstrapping, the module issues
     a POST to initialise the settings row when none exists and either
     O(proxy_address) or O(endpoint) is provided.
@@ -28,9 +27,15 @@ author:
 options:
   state:
     description:
-      - The desired state. Only C(present) is supported.
+      - The desired state.
+      - V(absent) removes the settings, which releases the account's
+        endpoint. Bootstrapping again assigns a new endpoint. NetBird
+        refuses the removal while an agent-network provider exists or a
+        proxy is serving the endpoint, so remove the providers first.
+        The other options are ignored. V(absent) was added in version
+        1.6.0.
     type: str
-    choices: ['present']
+    choices: ['present', 'absent']
     default: present
   proxy_address:
     description:
@@ -99,11 +104,20 @@ EXAMPLES = r'''
     enable_log_collection: false
     enable_prompt_collection: false
     state: present
+
+- name: Remove the agent-network settings and release the endpoint
+  community.ansible_netbird.netbird_an_settings:
+    api_url: "https://netbird.example.com"
+    api_token: "{{ netbird_token }}"
+    state: absent
 '''
 
 RETURN = r'''
 settings:
-  description: The agent-network settings object.
+  description:
+    - The agent-network settings object.
+    - With O(state=absent), the settings that were removed, or an empty
+      dict when there were none.
   returned: success
   type: dict
 '''
@@ -151,7 +165,7 @@ def run_module():
     """Main module execution."""
     argument_spec = netbird_argument_spec()
     argument_spec.update(
-        state=dict(type='str', choices=['present'], default='present'),
+        state=dict(type='str', choices=['present', 'absent'], default='present'),
         proxy_address=dict(type='str'),
         endpoint=dict(type='str'),
         enable_log_collection=dict(type='bool'),
@@ -194,6 +208,14 @@ def run_module():
                 bootstrapped = False
             else:
                 raise
+
+        if module.params['state'] == 'absent':
+            if bootstrapped:
+                if not module.check_mode:
+                    api.delete_an_settings()
+                result['settings'] = current_settings
+                result['changed'] = True
+            module.exit_json(**result)
 
         desired_settings = build_desired_settings(module)
 
