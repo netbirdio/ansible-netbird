@@ -186,15 +186,20 @@ class TestOmittedFalseOptions:
         desired = self._exported(direct_upstream=True, proxy_protocol=True)
         assert _compare_service(current, desired, group_ids=GROUP_IDS) == []
 
-    def test_an_omitted_direct_upstream_is_previewed_as_the_module_applies_it(self):
+    @pytest.mark.parametrize('stored', [{}, {'direct_upstream': True}])
+    def test_an_omitted_direct_upstream_is_not_a_change(self, stored):
         """A config without direct_upstream (an older export, or written by
-        hand) is applied with the module default, true. Against a target that
-        dials through the tunnel that is a change, and the preview must say so
-        rather than skip the key."""
-        current = self._api(path_rewrite='preserve')
+        hand) leaves the target as it is, dialed through the tunnel or
+        directly, so the preview has nothing to report."""
+        current = self._api(path_rewrite='preserve', **stored)
         desired = exported_service(targets=[{
             k: v for k, v in exported_service()['targets'][0].items()
             if k not in ('direct_upstream', 'skip_tls_verify')}])
+        assert _compare_service(current, desired, group_ids=GROUP_IDS) == []
+
+    def test_a_stated_direct_upstream_is_still_compared(self):
+        current = self._api(path_rewrite='preserve')
+        desired = self._exported(direct_upstream=True)
         diffs = _compare_service(current, desired, group_ids=GROUP_IDS)
         assert any('targets' in d for d in diffs)
 
@@ -219,13 +224,13 @@ class TestOmittedFalseOptions:
         desired = self._exported(direct_upstream=False)
         assert _compare_service(current, desired, group_ids=GROUP_IDS) == []
 
-    def test_a_null_config_option_is_reported(self):
-        """Left empty in YAML it is an explicit null, which the module rejects
-        rather than defaulting; the preview must not call it unchanged."""
-        current = self._api(direct_upstream=True)
+    @pytest.mark.parametrize('stored', [True, False])
+    def test_a_null_direct_upstream_is_read_as_left_out(self, stored):
+        """Left empty in YAML it is an explicit null, which the module reads
+        as not stated: the target keeps the value it has."""
+        current = self._api(direct_upstream=stored) if stored else self._api()
         desired = self._exported(direct_upstream=None)
-        diffs = _compare_service(current, desired, group_ids=GROUP_IDS)
-        assert any('targets' in d for d in diffs)
+        assert _compare_service(current, desired, group_ids=GROUP_IDS) == []
 
     def test_an_omitted_enabled_is_previewed_as_re_enabling(self):
         """The module applies a target without ``enabled`` as enabled, so

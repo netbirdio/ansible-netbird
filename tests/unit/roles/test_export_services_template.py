@@ -6,11 +6,11 @@
 Run via:
     ansible-test units --docker default
 
-The API leaves a boolean target option out of ``options`` when it is false,
-while ``netbird_service`` defaults ``direct_upstream`` to true and
-``proxy_protocol`` to false. Whatever the template leaves out is therefore
-applied with the module default, so it has to state ``direct_upstream`` in
-every case and ``proxy_protocol`` whenever it is on.
+The API leaves a boolean target option out of ``options`` when it is false.
+``netbird_service`` keeps a target's ``direct_upstream`` when the config
+leaves it out and defaults ``proxy_protocol`` to false, so the template has
+to state ``direct_upstream`` in every case, for an apply to restore how the
+target was dialed, and ``proxy_protocol`` whenever it is on.
 
 The template is rendered with Ansible's own templar, so the filters are the
 ones the export role uses. No request is made.

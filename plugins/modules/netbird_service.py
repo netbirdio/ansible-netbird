@@ -140,9 +140,23 @@ options:
         default: true
       direct_upstream:
         description:
-          - Whether to connect directly to the upstream host.
+          - Whether the proxy dials the target's address itself instead of
+            reaching it through its tunnel to the peer or routing peer.
+          - A O(targets[].target_type=peer) target and most resource targets
+            are only reachable through the tunnel, so leave this off for them.
+            A proxy cluster that is not in private mode refuses C(true).
+          - When left out, a new target is created with the API's default,
+            C(false), and an existing target keeps the value it has. A new
+            O(targets[].target_type=cluster) target is the exception and gets
+            C(true), which the API requires for it.
+          - An existing target is one with the same O(targets[].target_id),
+            O(targets[].port) and O(targets[].path), and for a subnet target
+            the same O(targets[].host). A task that changes one of those
+            describes a new target, so state this option in it if the target
+            is dialed directly.
+          - Before community.ansible_netbird 1.6.0 a target that left this out
+            was sent with C(true).
         type: bool
-        default: true
       skip_tls_verify:
         description:
           - Skip verification of the upstream TLS certificate. Use with
@@ -380,11 +394,13 @@ def build_target(target, mode='http'):
         'protocol': target.get('protocol', 'http'),
         'enabled': target.get('enabled', True),
         'options': {
-            'direct_upstream': target.get('direct_upstream', True),
             'skip_tls_verify': target.get('skip_tls_verify', False),
             'proxy_protocol': target.get('proxy_protocol', False),
         },
     }
+    # Left out unless the task states it: see keep_direct_upstream.
+    if target.get('direct_upstream') is not None:
+        payload['options']['direct_upstream'] = target['direct_upstream']
     # The API refuses a non-empty path_rewrite on a TCP/UDP/TLS service
     # ("path_rewrite is not supported for L4 services"), so an unconditional
     # default made every L4 service a 400 regardless of what was asked for.
@@ -684,6 +700,7 @@ def build_body(params, domain, current=None):
     if params.get('targets') is not None:
         targets = [build_target(t, body['mode']) for t in params['targets']]
         resolve_access_actions(targets, params['targets'], current.get('targets'))
+        keep_direct_upstream(targets, current.get('targets'))
         keep_unmanaged_options(targets, current.get('targets'))
         body['targets'] = targets
     elif current.get('targets') is not None:
@@ -716,6 +733,26 @@ def keep_unmanaged_options(payloads, current_targets):
         for key, value in (current_target.get('options') or {}).items():
             if key not in MANAGED_TARGET_OPTIONS:
                 payload['options'].setdefault(key, value)
+
+
+def keep_direct_upstream(payloads, current_targets):
+    """Settle ``direct_upstream`` for the targets whose task left it out.
+
+    A target matched to a current one keeps the current value. A new target
+    is sent without the option, so the API applies its default (off: the
+    proxy reaches the target through its tunnel) -- except a cluster target,
+    which is dialed directly and which the API requires the option for.
+    """
+    matched, _unused = match_targets(current_targets, payloads)
+    for current_target, payload in matched:
+        options = payload['options']
+        if 'direct_upstream' in options:
+            continue
+        if current_target is not None:
+            if (current_target.get('options') or {}).get('direct_upstream'):
+                options['direct_upstream'] = True
+        elif payload.get('target_type') == 'cluster':
+            options['direct_upstream'] = True
 
 
 def target_key(target):
@@ -986,7 +1023,7 @@ def run_module():
                     default='subnet',
                 ),
                 enabled=dict(type='bool', default=True),
-                direct_upstream=dict(type='bool', default=True),
+                direct_upstream=dict(type='bool'),
                 skip_tls_verify=dict(type='bool', default=False),
                 path=dict(type='str', default='/'),
                 path_rewrite=dict(type='str'),
