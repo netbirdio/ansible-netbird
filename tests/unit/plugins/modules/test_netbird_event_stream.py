@@ -236,6 +236,16 @@ class TestUpdate:
             'config': {'url': 'https://other.invalid/'},
         })]
 
+    def test_a_url_that_contains_the_mask_text_is_still_compared(self, monkeypatch):
+        """The API never masks url, so '****' in one is part of the address."""
+        existing = dict(EXISTING, config={'url': 'https://events.invalid/****'})
+        module, calls = run_module(monkeypatch, {
+            'platform': 'generic_http',
+            'config': {'url': 'https://events.invalid/events'},
+        }, existing=[existing])
+        assert [c[0] for c in calls] == ['update']
+        assert calls[0][2]['config'] == {'url': 'https://events.invalid/events'}
+
     def test_another_header_name_updates(self, monkeypatch):
         headers = json.dumps({'X-Other': 'ansible'})
         module, calls = run_module(monkeypatch, {

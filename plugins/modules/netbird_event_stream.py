@@ -158,6 +158,9 @@ from ansible_collections.community.ansible_netbird.plugins.module_utils.netbird_
 
 MASK = '****'
 
+# Config keys the API returns as stored, so they are always compared as they are.
+NEVER_MASKED = frozenset(['url'])
+
 UNAVAILABLE_MSG = (
     "the event-streaming API is not available on this server (HTTP 404). "
     "Event streaming is a NetBird Cloud and Enterprise feature; a self-hosted "
@@ -216,10 +219,15 @@ def scrub(integration, secrets):
 def config_differs(current, desired):
     """True when a stated non-secret config value differs from the current one."""
     current = current or {}
-    return any(
-        key not in current or value_differs(current[key], value)
-        for key, value in desired.items()
-    )
+    for key, value in desired.items():
+        if key not in current:
+            return True
+        if key in NEVER_MASKED:
+            if current[key] != value:
+                return True
+        elif value_differs(current[key], value):
+            return True
+    return False
 
 
 def build_body(params, current=None):
