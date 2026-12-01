@@ -523,6 +523,20 @@ class TestDnsRoute:
         assert writes == []
         assert module.exit_kwargs['changed'] is False
 
+    def test_an_empty_network_is_the_same_as_none(self, monkeypatch):
+        route = {'id': 'route-9', 'network_id': 'apps', 'network': '192.0.2.0/32',
+                 'network_type': 'Domain', 'domains': ['app.example.com'],
+                 'description': '', 'peer_groups': ['g-routers'], 'metric': 9999,
+                 'masquerade': True, 'enabled': False, 'groups': ['g-dist'],
+                 'keep_route': False, 'access_control_groups': []}
+        task = dict(self.DNS_TASK, network='')
+        module, writes = run_module(monkeypatch, task, routes=[route])
+        assert writes == []
+        assert module.exit_kwargs['changed'] is False
+        module, writes = run_module(monkeypatch, dict(task, enabled=True), routes=[route])
+        assert 'network' not in writes[0][2]
+        assert writes[0][2]['domains'] == ['app.example.com']
+
     def test_create_with_neither_is_refused_naming_both(self, monkeypatch):
         task = dict(self.DNS_TASK)
         del task['domains']

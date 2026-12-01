@@ -388,6 +388,11 @@ def run_module():
             module.fail_json(msg="Give only one of network and domains; a route is either "
                                  "a network route or a DNS route")
 
+        # An empty network is no network; compared as given, it would differ
+        # from the placeholder the API reports for a DNS route on every run.
+        if not module.params['network']:
+            module.params['network'] = None
+
         if existing_route:
             # update_route only sends the keys it is given a non-None value
             # for, and the route PUT is full-replace, so passing None straight
