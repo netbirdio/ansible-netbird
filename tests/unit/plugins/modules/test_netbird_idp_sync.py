@@ -702,3 +702,63 @@ class TestSecondActiveIntegrationOfAType:
             'type': 'scim', 'provider': 'onelogin', 'group_prefixes': ['x-'],
         }, stored=both)
         assert writes == [('PUT', PATHS['scim'] + '/2', {'group_prefixes': ['x-']})]
+
+
+class TestDisableAndChangeConnectorTogether:
+
+    def test_it_fails_and_writes_nothing(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'enabled': False,
+            'connector_id': 'conn-2',
+        }, stored={'scim': [SCIM]})
+        assert writes == []
+        assert 'connector_id' in module.fail_kwargs['msg']
+        assert 'enabled' in module.fail_kwargs['msg']
+        assert stored['scim'][0]['connector_id'] == 'conn-1'
+
+    def test_disabling_with_the_same_connector_stated_is_allowed(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'enabled': False,
+            'connector_id': 'conn-1',
+        }, stored={'scim': [SCIM]})
+        assert writes == [('PUT', PATHS['scim'] + '/1', {'enabled': False})]
+
+    def test_changing_the_connector_of_one_already_disabled_is_allowed(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'enabled': False,
+            'connector_id': 'conn-2',
+        }, stored={'scim': [dict(SCIM, enabled=False)]})
+        assert writes == [('PUT', PATHS['scim'] + '/1', {'connector_id': 'conn-2'})]
+
+
+class TestNewTokenForARemoval:
+
+    def test_it_fails_before_any_request(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'regenerate_token': True,
+            'state': 'absent',
+        }, stored={'scim': [SCIM]})
+        assert module.requests == []
+        assert 'regenerate_token' in module.fail_kwargs['msg']
+        assert len(stored['scim']) == 1
+
+
+class TestCheckModeCreateLeavesOutThePrefix:
+
+    def test_the_prefix_is_not_echoed(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'prefix': 'jc', 'connector_id': 'c',
+        }, check_mode=True)
+        integration = module.exit_kwargs['integration']
+        assert 'prefix' not in integration
+        assert integration['provider'] == 'jumpcloud'
+
+
+class TestTypeOptionsComeFromTheKinds:
+
+    def test_every_create_only_option_is_checked_against_the_other_type(self):
+        declared = set()
+        for spec in netbird_idp_sync.KINDS.values():
+            declared |= set(spec['create_only'])
+        assert set(netbird_idp_sync.TYPE_OPTIONS) == declared
+        assert set(netbird_idp_sync.options_of('scim')) == set(netbird_idp_sync.KINDS['scim']['create_only'])

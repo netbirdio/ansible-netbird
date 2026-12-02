@@ -67,6 +67,9 @@ options:
         C(changed) true and the created integration, its SCIM token
         included, in C(integration).
       - Disabling removes the synced users who have never logged in.
+        It cannot be combined with another O(connector_id) in one task,
+        because NetBird would then look for those users on the new
+        connector. Disable first, then change the connector.
     type: bool
   connector_id:
     description:
@@ -98,7 +101,7 @@ options:
     description:
       - Replace the SCIM token of an existing integration. The old token
         stops working. The task fails when the integration does not
-        exist.
+        exist, and with O(state=absent).
       - The task then always reports C(changed) and returns the new token
         in C(integration.auth_token).
     type: bool
@@ -226,7 +229,9 @@ KINDS = {
 }
 UPDATABLE = ('enabled', 'connector_id', 'group_prefixes', 'user_group_prefixes')
 PREFIX_LISTS = ('group_prefixes', 'user_group_prefixes')
-TYPE_OPTIONS = ('provider', 'prefix', 'connection_name')
+TYPE_OPTIONS = tuple(sorted(set(o for spec in KINDS.values() for o in spec['create_only'])))
+# Create inputs the API does not return.
+NOT_RETURNED = ('prefix', 'connection_name')
 # Stored at create and never changed by the server afterwards.
 IMMUTABLE = {'scim': ('provider',)}
 
@@ -315,6 +320,9 @@ def run_module():
         if misplaced:
             module.fail_json(msg="not an option of %s integrations: %s" % (label, ', '.join(misplaced)))
 
+        if state == 'absent' and params['regenerate_token']:
+            module.fail_json(msg="regenerate_token cannot be used with state=absent: a removed integration has no token to replace")
+
         if integration_id is None and spec['key'] and params[spec['key']] is None:
             module.fail_json(msg="%s or integration_id is required to say which %s integration is meant" % (spec['key'], label))
 
@@ -374,6 +382,12 @@ def run_module():
 
         if existing:
             body = build_update(params, existing)
+            if body.get('enabled') is False and 'connector_id' in body:
+                module.fail_json(msg=(
+                    "enabled=false and another connector_id cannot be applied to %s IdP sync integration %s in one task: "
+                    "NetBird would switch the connector before it removes the synced users who never logged in, and "
+                    "miss those on the current connector (%s). Disable it first, then change connector_id in a second task"
+                    % (label, existing['id'], existing.get('connector_id'))))
             if body.get('enabled'):
                 refuse_second_active("enabling %s IdP sync integration %s" % (label, existing['id']))
             integration = existing
@@ -410,8 +424,8 @@ def run_module():
         body = build_create(kind, params)
         if module.check_mode:
             # What the API would answer: enabled unless told otherwise, and
-            # without the connection name, which it never returns.
-            visible = dict((k, v) for k, v in body.items() if k != 'connection_name')
+            # without the create inputs it never returns.
+            visible = dict((k, v) for k, v in body.items() if k not in NOT_RETURNED)
             visible['enabled'] = params['enabled'] is not False
             result.update(changed=True, integration=visible)
             module.exit_json(**result)
