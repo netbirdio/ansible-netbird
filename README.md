@@ -728,7 +728,8 @@ of its type is enabled. NetBird does not enforce this itself, so do not
 run such tasks for one account at the same time.
 
 On a server with the embedded identity provider, `connector_id` is
-required. Never give the connector of the local users: existing users on
+required. It cannot be changed afterwards, and a SCIM and an Okta SCIM
+integration must not share one. Never give the connector of the local users: existing users on
 the integration's connector whose email address matches a synced one come
 under the integration, and a later sync can remove them.
 

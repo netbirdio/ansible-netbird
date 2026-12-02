@@ -29,7 +29,8 @@ description:
     its type and are not in the identity provider it just read. Two
     enabled integrations of one type would therefore remove each other's
     users and groups, so the module refuses to create an integration, or
-    to enable one, while another of the same type is enabled.
+    to enable one, while another of the same type is enabled, or while
+    one of the other type is enabled on the same connector.
   - Disabling or removing an integration removes its synced users who
     have never logged in. The other users and the groups it synced stay
     and are no longer tied to it.
@@ -91,11 +92,15 @@ options:
         M(community.ansible_netbird.netbird_idp).
       - Required on a server with the embedded identity provider, and
         refused on any other.
-      - It can only be changed while the integration is disabled, and the
-        task that disables it must not change it. NetBird finds the users
-        of an integration by its current connector when it disables or
-        removes the integration, so changing the connector of an enabled
-        integration would leave the users on the old connector behind.
+      - It cannot be changed. NetBird finds the users of an integration by
+        its current connector when it disables or removes the integration,
+        so a change would leave the users on the old connector behind.
+        Remove the integration and recreate it to use another connector.
+      - A SCIM and an Okta SCIM integration must not share a connector.
+        NetBird gives a user from either the same identifier there, so
+        each integration would take over the other's users. The module
+        refuses to create or enable an integration on a connector that an
+        enabled integration of the other type uses.
       - Do not give the connector of the local users (C(local)). An
         existing user on the integration's connector whose email address
         matches a synced one comes under the integration, and a later
@@ -251,7 +256,9 @@ KINDS = {
     'scim': dict(label='SCIM', key='provider', required=('provider',), create_only=('provider', 'prefix')),
     'okta_scim': dict(label='Okta SCIM', key=None, required=('connection_name',), create_only=('connection_name',)),
 }
-UPDATABLE = ('enabled', 'connector_id', 'group_prefixes', 'user_group_prefixes')
+UPDATABLE = ('enabled', 'group_prefixes', 'user_group_prefixes')
+# Taken by a create besides the kind's own inputs.
+CREATE_COMMON = ('connector_id', 'group_prefixes', 'user_group_prefixes')
 PREFIX_LISTS = ('group_prefixes', 'user_group_prefixes')
 TYPE_OPTIONS = tuple(sorted(set(o for spec in KINDS.values() for o in spec['create_only'])))
 UNAVAILABLE_MSG = (
@@ -290,7 +297,7 @@ def differs(option, current, desired):
 
 def build_create(kind, params):
     """The create request: everything the task states that a create takes."""
-    names = list(KINDS[kind]['create_only']) + [o for o in UPDATABLE if o != 'enabled']
+    names = list(KINDS[kind]['create_only']) + list(CREATE_COMMON)
     body = dict((name, params[name]) for name in names if params[name] is not None)
     if body.get('connector_id') == '':
         del body['connector_id']
@@ -309,7 +316,7 @@ def run_module():
     argument_spec = netbird_argument_spec()
     argument_spec.update(
         state=dict(type='str', choices=['present', 'absent'], default='present'),
-        type=dict(type='str', required=True, choices=['scim', 'okta_scim']),
+        type=dict(type='str', required=True, choices=list(KINDS)),
         integration_id=dict(type='int'),
         enabled=dict(type='bool'),
         connector_id=dict(type='str'),
@@ -397,11 +404,12 @@ def run_module():
                     "connection_name was not used to find the Okta SCIM integration: the API does not return it, "
                     "so the task addresses the only Okta SCIM integration (id %s)" % existing['id'])
 
-        def refuse_second_active(action):
-            """Fail when another integration of the type is enabled.
+        def refuse_second_active(action, connector):
+            """Fail when the integration would not be the only active one.
 
             A sync removes the synced users and groups of every integration of
-            its type that it did not just read, not only its own.
+            its type that it did not just read, not only its own. And two
+            integrations on one connector give the same user the same id.
             """
             others = integrations
             if others is None:
@@ -413,6 +421,19 @@ def run_module():
                     "users and groups synced by any other integration of the same type, so only one of a type "
                     "may be enabled. Disable or remove the other one first"
                     % (action, label, ', '.join(str(i.get('id')) for i in active))))
+            if not connector:
+                return
+            for other_kind in KINDS:
+                if other_kind == kind:
+                    continue
+                listed, _unused = api.list_idp_syncs(other_kind)
+                sharing = [i for i in listed or [] if i.get('enabled') and i.get('connector_id') == connector]
+                if sharing:
+                    module.fail_json(msg=(
+                        "%s refused: %s IdP sync integration id %s is enabled on the same connector (%s). NetBird "
+                        "gives a user from either integration the same identifier there, so each would take over "
+                        "and could remove the other's users. Use a connector of its own"
+                        % (action, KINDS[other_kind]['label'], ', '.join(str(i.get('id')) for i in sharing), connector)))
 
         if state == 'absent':
             if existing:
@@ -423,15 +444,15 @@ def run_module():
 
         if existing:
             body = build_update(params, existing)
-            if 'connector_id' in body and existing.get('enabled'):
+            if params['connector_id'] is not None and differs('connector_id', existing.get('connector_id'), params['connector_id']):
                 module.fail_json(msg=(
-                    "connector_id of %s IdP sync integration %s cannot be changed from %s while the integration is "
-                    "enabled: NetBird finds an integration's users by its current connector when it disables or "
-                    "removes it, so the users on the old connector would be left behind. Disable the integration "
-                    "in a task of its own first, then change connector_id"
-                    % (label, existing['id'], existing.get('connector_id'))))
+                    "connector_id of %s IdP sync integration %s is %s and cannot be changed: NetBird finds an "
+                    "integration's users by its current connector when it disables or removes it, so the users on "
+                    "the old connector would be left behind. Remove the integration and recreate it with the new "
+                    "connector" % (label, existing['id'], existing.get('connector_id'))))
             if body.get('enabled'):
-                refuse_second_active("enabling %s IdP sync integration %s" % (label, existing['id']))
+                refuse_second_active(
+                    "enabling %s IdP sync integration %s" % (label, existing['id']), existing.get('connector_id'))
             integration = existing
             if body:
                 if module.check_mode:
@@ -459,7 +480,7 @@ def run_module():
             module.fail_json(msg=(
                 "regenerate_token needs an existing %s IdP sync integration and none was found; "
                 "a new integration is created without it and returns its token" % label))
-        refuse_second_active("creating a second %s IdP sync integration" % label)
+        refuse_second_active("creating a %s IdP sync integration" % label, params['connector_id'])
         missing = [name for name in spec['required'] if not params[name]]
         if missing:
             module.fail_json(msg="missing to create the %s IdP sync integration: %s" % (label, ', '.join(missing)))

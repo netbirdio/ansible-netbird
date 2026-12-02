@@ -700,54 +700,87 @@ class TestSecondActiveIntegrationOfAType:
         assert writes == [('PUT', PATHS['scim'] + '/2', {'group_prefixes': ['x-']})]
 
 
-class TestConnectorOfAnActiveIntegration:
+class TestConnectorCannotChange:
 
-    def test_a_connector_change_alone_fails_and_writes_nothing(self, monkeypatch):
+    @pytest.mark.parametrize('enabled', [True, False])
+    def test_another_connector_fails_whether_enabled_or_not(self, monkeypatch, enabled):
         module, writes, stored = run_module(monkeypatch, {
             'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-2',
-        }, stored={'scim': [SCIM]})
+        }, stored={'scim': [dict(SCIM, enabled=enabled)]})
         assert writes == []
         assert 'connector_id' in module.fail_kwargs['msg']
         assert 'conn-1' in module.fail_kwargs['msg']
-        assert 'disable' in module.fail_kwargs['msg'].lower()
+        assert 'recreate' in module.fail_kwargs['msg']
         assert stored['scim'][0]['connector_id'] == 'conn-1'
 
-    def test_together_with_disabling_it_fails_too(self, monkeypatch):
+    def test_it_fails_in_check_mode_and_together_with_other_changes(self, monkeypatch):
         module, writes, stored = run_module(monkeypatch, {
-            'type': 'scim', 'provider': 'jumpcloud', 'enabled': False,
-            'connector_id': 'conn-2',
-        }, stored={'scim': [SCIM]})
-        assert writes == []
-        assert 'connector_id' in module.fail_kwargs['msg']
-
-    def test_it_fails_in_check_mode(self, monkeypatch):
-        module, writes, stored = run_module(monkeypatch, {
-            'type': 'okta_scim', 'connector_id': 'conn-2',
+            'type': 'okta_scim', 'connector_id': 'conn-2', 'enabled': False,
         }, stored={'okta_scim': [OKTA]}, check_mode=True)
         assert module.exit_kwargs is None
         assert 'connector_id' in module.fail_kwargs['msg']
 
-    def test_the_same_connector_stated_while_disabling_is_allowed(self, monkeypatch):
+    def test_the_same_connector_stated_is_fine(self, monkeypatch):
         module, writes, stored = run_module(monkeypatch, {
             'type': 'scim', 'provider': 'jumpcloud', 'enabled': False,
             'connector_id': 'conn-1',
         }, stored={'scim': [SCIM]})
         assert writes == [('PUT', PATHS['scim'] + '/1', {'enabled': False})]
 
-    def test_the_connector_of_a_disabled_integration_is_changed(self, monkeypatch):
+    def test_removal_does_not_care_about_the_connector_stated(self, monkeypatch):
         module, writes, stored = run_module(monkeypatch, {
             'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-2',
-        }, stored={'scim': [dict(SCIM, enabled=False)]})
-        assert module.fail_kwargs is None, module.fail_kwargs
-        assert writes == [('PUT', PATHS['scim'] + '/1', {'connector_id': 'conn-2'})]
+            'state': 'absent',
+        }, stored={'scim': [SCIM]})
+        assert writes == [('DELETE', PATHS['scim'] + '/1', None)]
 
-    def test_a_disabled_one_gets_a_connector_and_is_enabled_in_one_task(self, monkeypatch):
+
+class TestOneConnectorForBothTypes:
+
+    def test_a_create_on_the_connector_of_the_other_enabled_type_fails(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1',
+        }, stored={'okta_scim': [OKTA]})
+        assert writes == []
+        assert 'Okta SCIM' in module.fail_kwargs['msg']
+        assert 'conn-1' in module.fail_kwargs['msg']
+        assert stored['scim'] == []
+
+    def test_another_connector_is_allowed(self, monkeypatch):
         module, writes, stored = run_module(monkeypatch, {
             'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-2',
-            'enabled': True,
-        }, stored={'scim': [dict(SCIM, enabled=False)]})
-        assert writes == [('PUT', PATHS['scim'] + '/1', {
-            'enabled': True, 'connector_id': 'conn-2'})]
+        }, stored={'okta_scim': [OKTA]})
+        assert module.fail_kwargs is None, module.fail_kwargs
+        assert [w[:2] for w in writes] == [('POST', PATHS['scim'])]
+
+    def test_the_other_type_disabled_on_the_connector_is_allowed(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1',
+        }, stored={'okta_scim': [dict(OKTA, enabled=False)]})
+        assert module.fail_kwargs is None, module.fail_kwargs
+
+    def test_enabling_on_the_connector_of_the_other_enabled_type_fails(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'okta_scim', 'enabled': True,
+        }, stored={'okta_scim': [dict(OKTA, enabled=False)], 'scim': [SCIM]})
+        assert writes == []
+        assert 'SCIM' in module.fail_kwargs['msg']
+        assert 'conn-1' in module.fail_kwargs['msg']
+
+    def test_no_connector_means_nothing_to_share(self, monkeypatch):
+        bare = dict((k, v) for k, v in OKTA.items() if k != 'connector_id')
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud',
+        }, stored={'okta_scim': [bare]})
+        assert module.fail_kwargs is None, module.fail_kwargs
+
+
+class TestTypeChoicesComeFromTheKinds:
+
+    def test_the_argument_spec_offers_exactly_the_kinds(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {'type': 'nope'})
+        for kind in netbird_idp_sync.KINDS:
+            assert kind in module.fail_kwargs['msg']
 
 
 class TestPrefix:
