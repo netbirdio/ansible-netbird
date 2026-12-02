@@ -1,0 +1,4 @@
+minor_changes:
+  - netbird_notification_channel - new module that creates, updates and removes the email and webhook channels NetBird
+    sends activity notifications to (``/api/integrations/notifications/channels``).
+  - netbird_info - new resources ``notification_channels`` and ``notification_event_types``.

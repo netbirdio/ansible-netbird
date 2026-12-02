@@ -1183,6 +1183,31 @@ class NetBirdAPI:
         """Delete an event-streaming integration."""
         return self.delete(f'{self._event_stream_path()}/{_q(integration_id)}')
 
+    # Notification channel operations - /api/integrations/notifications.
+    def list_notification_event_types(self):
+        """Map of the activity event type codes a channel can subscribe to."""
+        return self.get('/api/integrations/notifications/types')
+
+    def list_notification_channels(self):
+        """List all notification channels."""
+        return self.get('/api/integrations/notifications/channels')
+
+    def get_notification_channel(self, channel_id):
+        """Get a specific notification channel."""
+        return self.get(f'/api/integrations/notifications/channels/{_q(channel_id)}')
+
+    def create_notification_channel(self, data):
+        """Create a notification channel."""
+        return self.post('/api/integrations/notifications/channels', data=data)
+
+    def update_notification_channel(self, channel_id, data):
+        """Update a notification channel. The request replaces the whole channel."""
+        return self.put(f'/api/integrations/notifications/channels/{_q(channel_id)}', data=data)
+
+    def delete_notification_channel(self, channel_id):
+        """Delete a notification channel."""
+        return self.delete(f'/api/integrations/notifications/channels/{_q(channel_id)}')
+
     # Agent Network operations — /api/agent-network.
 
     # Settings

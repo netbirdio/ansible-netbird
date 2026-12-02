@@ -708,6 +708,43 @@ Remove NetBird self-hosted reverse-proxy clusters.
     state: absent
 ```
 
+### netbird_notification_channel
+
+Manage the channels NetBird sends activity notifications to. A channel has
+no name: an account holds at most one email channel, found by its `type`,
+and any number of webhook channels, found by their `url`. Either can be
+addressed by `channel_id`.
+
+Webhook header values are returned masked, so only header names are
+compared, and a task that changes a channel which has headers must state
+`headers` again.
+
+```yaml
+- name: Email the operations team when a user or a peer joins
+  community.ansible_netbird.netbird_notification_channel:
+    api_url: "https://netbird.example.com"
+    api_token: "{{ netbird_token }}"
+    type: email
+    emails:
+      - ops@example.com
+    event_types:
+      - user.join
+      - peer.add
+    state: present
+
+- name: Send peer approval requests to a webhook
+  community.ansible_netbird.netbird_notification_channel:
+    api_url: "https://netbird.example.com"
+    api_token: "{{ netbird_token }}"
+    type: webhook
+    url: "https://hooks.example.com/netbird"
+    headers:
+      Authorization: "Bearer {{ webhook_token }}"
+    event_types:
+      - peer.pending.approval
+    state: present
+```
+
 ### netbird_proxy_token
 
 Create and revoke the access tokens a self-hosted reverse proxy uses to
@@ -907,7 +944,7 @@ Gather information about NetBird resources.
   register: me
 ```
 
-Available resources: `accounts`, `users`, `peers`, `groups`, `setup_keys`, `policies`, `networks`, `routes`, `dns_nameservers`, `dns_zones`, `dns_settings`, `posture_checks`, `events`, `countries`, `cities`, `current_user`, `identity_providers`, `invites`, `services`, `service_domains`, `proxy_clusters`, `an_settings`, `an_providers`, `an_catalog_providers`, `an_policies`, `an_guardrails`, `an_budget_rules`, `an_access_logs`, `an_access_log_sessions`, `an_usage_overview`, `an_consumption`, `an_agent_config`
+Available resources: `accounts`, `users`, `peers`, `groups`, `setup_keys`, `policies`, `networks`, `routes`, `dns_nameservers`, `dns_zones`, `dns_settings`, `posture_checks`, `events`, `countries`, `cities`, `current_user`, `identity_providers`, `invites`, `services`, `service_domains`, `proxy_clusters`, `an_settings`, `an_providers`, `an_catalog_providers`, `an_policies`, `an_guardrails`, `an_budget_rules`, `an_access_logs`, `an_access_log_sessions`, `an_usage_overview`, `an_consumption`, `an_agent_config`, `notification_channels`, `notification_event_types`
 
 The `an_access_logs` and `an_access_log_sessions` resources are paginated (max 100 per page); the response envelope includes `total_records` and `total_pages`.
 
