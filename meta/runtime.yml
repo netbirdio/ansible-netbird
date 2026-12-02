@@ -18,6 +18,7 @@ action_groups:
     - netbird_info
     - netbird_invite
     - netbird_network
+    - netbird_notification_channel
     - netbird_peer
     - netbird_policy
     - netbird_posture_check

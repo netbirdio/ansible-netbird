@@ -36,6 +36,10 @@ options:
         belongs to needs to point a local AI tool at the agent network. It
         holds C(configured), the C(endpoint) and the C(providers) and models
         that user's own policies allow. It was added in version 1.6.0.
+      - C(notification_channels) lists the notification channels, with
+        webhook header values masked. C(notification_event_types) returns
+        a dict, not a list, of the activity event type codes a channel can subscribe
+        to, each with its description. Both were added in version 1.6.0.
     type: str
     choices: ['accounts', 'users', 'peers', 'groups', 'setup_keys', 'policies',
               'networks', 'routes', 'dns_nameservers', 'dns_zones',
@@ -45,7 +49,8 @@ options:
               'an_settings', 'an_providers', 'an_catalog_providers',
               'an_policies', 'an_guardrails', 'an_budget_rules',
               'an_access_logs', 'an_access_log_sessions',
-              'an_usage_overview', 'an_consumption', 'an_agent_config']
+              'an_usage_overview', 'an_consumption', 'an_agent_config',
+              'notification_channels', 'notification_event_types']
     required: true
   service_user:
     description:
@@ -175,6 +180,13 @@ EXAMPLES = r'''
     resource: an_agent_config
   register: agent_config
 
+- name: List the event types a notification channel can subscribe to
+  community.ansible_netbird.netbird_info:
+    api_url: "https://netbird.example.com"
+    api_token: "{{ netbird_token }}"
+    resource: notification_event_types
+  register: event_types
+
 - name: Get agent-network usage overview
   community.ansible_netbird.netbird_info:
     api_url: "https://netbird.example.com"
@@ -224,7 +236,8 @@ def run_module():
                      'an_policies', 'an_guardrails', 'an_budget_rules',
                      'an_access_logs', 'an_access_log_sessions',
                      'an_usage_overview', 'an_consumption',
-                     'an_agent_config']
+                     'an_agent_config',
+                     'notification_channels', 'notification_event_types']
         ),
         service_user=dict(type='bool'),
         country_code=dict(type='str'),
@@ -331,6 +344,10 @@ def run_module():
             data, _unused = api.get_an_consumption()
         elif resource == 'an_agent_config':
             data, _unused = api.get_an_agent_config()
+        elif resource == 'notification_channels':
+            data, _unused = api.list_notification_channels()
+        elif resource == 'notification_event_types':
+            data, _unused = api.list_notification_event_types()
         else:
             module.fail_json(msg=f"Unknown resource type: {resource}")
 

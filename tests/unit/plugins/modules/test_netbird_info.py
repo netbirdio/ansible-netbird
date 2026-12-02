@@ -57,6 +57,13 @@ AGENT_CONFIG = {
     ],
 }
 
+EVENT_TYPES = {'user.join': 'User joined', 'peer.add': 'Peer added'}
+
+NOTIFICATION_CHANNELS = [
+    {'id': 'ch-1', 'type': 'email', 'target': {'emails': ['ops@example.test']},
+     'event_types': ['user.join'], 'enabled': True},
+]
+
 
 class _Exit(Exception):
     pass
@@ -107,6 +114,10 @@ def run_module(monkeypatch, params):
             return list(COUNTRIES), 200
         if endpoint == '/api/agent-network/agent-config':
             return dict(AGENT_CONFIG), 200
+        if endpoint == '/api/integrations/notifications/types':
+            return dict(EVENT_TYPES), 200
+        if endpoint == '/api/integrations/notifications/channels':
+            return list(NOTIFICATION_CHANNELS), 200
         assert endpoint == '/api/locations/countries/DE/cities', endpoint
         return list(CITIES), 200
 
@@ -151,4 +162,23 @@ class TestAgentConfig:
         assert requests == [('GET', '/api/agent-network/agent-config')]
         assert module.exit_kwargs['data'] == AGENT_CONFIG
         assert module.exit_kwargs['changed'] is False
+        assert 'count' not in module.exit_kwargs
+
+
+class TestNotifications:
+
+    def test_notification_channels_are_listed(self, monkeypatch):
+        module, requests = run_module(
+            monkeypatch, {'resource': 'notification_channels'})
+        assert module.fail_kwargs is None, module.fail_kwargs
+        assert requests == [('GET', '/api/integrations/notifications/channels')]
+        assert module.exit_kwargs['data'] == NOTIFICATION_CHANNELS
+        assert module.exit_kwargs['count'] == 1
+
+    def test_notification_event_types_are_a_dict_of_codes(self, monkeypatch):
+        module, requests = run_module(
+            monkeypatch, {'resource': 'notification_event_types'})
+        assert module.fail_kwargs is None, module.fail_kwargs
+        assert requests == [('GET', '/api/integrations/notifications/types')]
+        assert module.exit_kwargs['data'] == EVENT_TYPES
         assert 'count' not in module.exit_kwargs
