@@ -1198,10 +1198,22 @@ class NetBirdAPI:
         """Update agent-network account settings."""
         return self.put('/api/agent-network/settings', data=data)
 
+    def delete_an_settings(self):
+        """Delete agent-network account settings, releasing the endpoint."""
+        return self.delete('/api/agent-network/settings')
+
+    def get_an_agent_config(self):
+        """Get the caller's agent-network connection config."""
+        return self.get('/api/agent-network/agent-config')
+
     # Catalog
     def list_an_catalog_providers(self):
         """List the static catalog of supported AI providers."""
         return self.get('/api/agent-network/catalog/providers')
+
+    def discover_an_provider_models(self, data):
+        """List the models a provider credential can reach (POST, changes nothing)."""
+        return self.post('/api/agent-network/catalog/providers/models', data=data)
 
     # Policies
     def list_an_policies(self):

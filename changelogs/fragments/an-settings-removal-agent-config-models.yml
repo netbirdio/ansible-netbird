@@ -1,0 +1,7 @@
+minor_changes:
+  - netbird_an_settings - ``state=absent`` removes the agent-network settings, which releases the account's endpoint.
+    NetBird refuses while a provider exists or a proxy is serving the endpoint, and the task then fails with its reason.
+  - netbird_info - new resource ``an_agent_config`` returns the agent-network endpoint and the providers and models
+    the policies of the API token's user allow (``/api/agent-network/agent-config``).
+  - netbird_an_model_info - new module that lists the models a provider credential can reach, with the default prices
+    NetBird knows for them (``/api/agent-network/catalog/providers/models``).

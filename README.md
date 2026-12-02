@@ -747,6 +747,34 @@ requires `proxy_address` or `endpoint` (both are read-only afterwards).
     redact_pii: true
     access_log_retention_days: 90
     state: present
+
+- name: Remove the settings and release the endpoint
+  community.ansible_netbird.netbird_an_settings:
+    api_url: "https://netbird.example.com"
+    api_token: "{{ netbird_token }}"
+    state: absent
+```
+
+NetBird refuses the removal while a provider exists or a proxy is serving
+the endpoint. Bootstrapping again assigns a new endpoint.
+
+### netbird_an_model_info
+
+List the models a provider credential can reach, with the default prices
+NetBird knows for them. Give either an `api_key` for a provider that is not
+saved yet, or the `provider_id` of an existing one to use its stored
+credential. Catalog providers that cannot be listed fail the task; take their
+models from `netbird_info` with `resource: an_catalog_providers`.
+
+```yaml
+- name: List the models a new OpenAI key can reach
+  community.ansible_netbird.netbird_an_model_info:
+    api_url: "https://netbird.example.com"
+    api_token: "{{ netbird_token }}"
+    catalog_provider_id: openai_api
+    api_key: "{{ openai_api_key }}"
+    upstream_url: "https://api.openai.com/v1"
+  register: reachable
 ```
 
 ### netbird_an_provider
@@ -879,7 +907,7 @@ Gather information about NetBird resources.
   register: me
 ```
 
-Available resources: `accounts`, `users`, `peers`, `groups`, `setup_keys`, `policies`, `networks`, `routes`, `dns_nameservers`, `dns_zones`, `dns_settings`, `posture_checks`, `events`, `countries`, `current_user`, `identity_providers`, `invites`, `services`, `service_domains`, `proxy_clusters`, `an_settings`, `an_providers`, `an_catalog_providers`, `an_policies`, `an_guardrails`, `an_budget_rules`, `an_access_logs`, `an_access_log_sessions`, `an_usage_overview`, `an_consumption`
+Available resources: `accounts`, `users`, `peers`, `groups`, `setup_keys`, `policies`, `networks`, `routes`, `dns_nameservers`, `dns_zones`, `dns_settings`, `posture_checks`, `events`, `countries`, `cities`, `current_user`, `identity_providers`, `invites`, `services`, `service_domains`, `proxy_clusters`, `an_settings`, `an_providers`, `an_catalog_providers`, `an_policies`, `an_guardrails`, `an_budget_rules`, `an_access_logs`, `an_access_log_sessions`, `an_usage_overview`, `an_consumption`, `an_agent_config`
 
 The `an_access_logs` and `an_access_log_sessions` resources are paginated (max 100 per page); the response envelope includes `total_records` and `total_pages`.
 

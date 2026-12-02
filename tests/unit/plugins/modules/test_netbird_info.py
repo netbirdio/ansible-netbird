@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # Copyright: (c) 2024-2026, NetBird and contributors
 # GNU General Public License v3.0+ (see LICENSE or https://www.gnu.org/licenses/gpl-3.0.txt)
-"""Unit tests for netbird_info geo-location resources.
+"""Unit tests for netbird_info geo-location and agent config resources.
 
 Run via:
     ansible-test units --docker default
@@ -9,6 +9,9 @@ Run via:
 ``resource: cities`` lists the cities of the country named by
 ``country_code``. Without ``country_code`` there is nothing to list, so the
 module fails before calling the API.
+
+``resource: an_agent_config`` reads the agent-network connection config of
+the user the API token belongs to.
 
 The module's own argument spec is checked with ansible-core's
 ``ArgumentSpecValidator``, which is what ``AnsibleModule`` uses. Only the API
@@ -42,6 +45,17 @@ CITIES = [
     {'geoname_id': 2867714, 'city_name': 'Munich'},
     {'geoname_id': 2911298, 'city_name': 'Hamburg'},
 ]
+
+
+AGENT_CONFIG = {
+    'configured': True,
+    'endpoint': 'https://calm-otter.proxy.example.test',
+    'providers': [
+        {'name': 'Bedrock prod', 'catalog_id': 'bedrock_api',
+         'api_flavor': 'anthropic', 'all_models_allowed': False,
+         'models': ['eu.anthropic.claude-haiku-4-5-20251001-v1:0']},
+    ],
+}
 
 
 class _Exit(Exception):
@@ -91,6 +105,8 @@ def run_module(monkeypatch, params):
         requests.append((method, endpoint))
         if endpoint == '/api/locations/countries':
             return list(COUNTRIES), 200
+        if endpoint == '/api/agent-network/agent-config':
+            return dict(AGENT_CONFIG), 200
         assert endpoint == '/api/locations/countries/DE/cities', endpoint
         return list(CITIES), 200
 
@@ -124,3 +140,15 @@ class TestCities:
         assert module.fail_kwargs is None, module.fail_kwargs
         assert requests == [('GET', '/api/locations/countries')]
         assert module.exit_kwargs['data'] == COUNTRIES
+
+
+class TestAgentConfig:
+
+    def test_the_agent_config_of_the_token_owner_is_read(self, monkeypatch):
+        module, requests = run_module(
+            monkeypatch, {'resource': 'an_agent_config'})
+        assert module.fail_kwargs is None, module.fail_kwargs
+        assert requests == [('GET', '/api/agent-network/agent-config')]
+        assert module.exit_kwargs['data'] == AGENT_CONFIG
+        assert module.exit_kwargs['changed'] is False
+        assert 'count' not in module.exit_kwargs
