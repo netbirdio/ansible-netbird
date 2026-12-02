@@ -101,7 +101,7 @@ options:
       - Name of the SCIM identity provider, for O(type=scim). Any text.
       - Required to create a SCIM integration, and used to find it.
       - It cannot be changed. Giving another provider together with
-        O(integration_id) fails the task.
+        O(integration_id) fails the task, for O(state=absent) too.
     type: str
   prefix:
     description:
@@ -114,6 +114,9 @@ options:
       - Name of the Okta connection, for O(type=okta_scim).
       - Required to create an Okta SCIM integration. The API does not
         return it, so it is not compared, and it is ignored on update.
+      - It is not used to find the integration. Given for an existing
+        integration without O(integration_id), the task warns that it
+        addresses the only Okta SCIM integration.
     type: str
 extends_documentation_fragment:
   - community.ansible_netbird.netbird
@@ -227,13 +230,19 @@ def differs(option, current, desired):
     """Compare one stated value with the current one. Prefix lists have no order."""
     if option in PREFIX_LISTS:
         return sorted(current or []) != sorted(desired or [])
+    if option == 'connector_id':
+        # The API leaves an empty connector out of its answer.
+        return (current or '') != (desired or '')
     return current != desired
 
 
 def build_create(kind, params):
     """The create request: everything the task states that a create takes."""
     names = list(KINDS[kind]['create_only']) + [o for o in UPDATABLE if o != 'enabled']
-    return dict((name, params[name]) for name in names if params[name] is not None)
+    body = dict((name, params[name]) for name in names if params[name] is not None)
+    if body.get('connector_id') == '':
+        del body['connector_id']
+    return body
 
 
 def build_update(params, current):
@@ -309,6 +318,17 @@ def run_module():
                     % (len(matches), label, ', '.join(str(i.get('id')) for i in matches))))
             existing = matches[0] if matches else None
 
+        if existing:
+            for name in IMMUTABLE.get(kind, ()):
+                if params[name] is not None and params[name] != existing.get(name):
+                    module.fail_json(msg=(
+                        "%s of %s IdP sync integration %s is %s, not %s, and cannot be changed"
+                        % (name, label, existing['id'], existing.get(name), params[name])))
+            if integration_id is None and spec['key'] is None and params['connection_name'] is not None:
+                module.warn(
+                    "connection_name was not used to find the Okta SCIM integration: the API does not return it, "
+                    "so the task addresses the only Okta SCIM integration (id %s)" % existing['id'])
+
         if state == 'absent':
             if existing:
                 if not module.check_mode:
@@ -317,11 +337,6 @@ def run_module():
             module.exit_json(**result)
 
         if existing:
-            for name in IMMUTABLE.get(kind, ()):
-                if params[name] is not None and params[name] != existing.get(name):
-                    module.fail_json(msg=(
-                        "%s of %s IdP sync integration %s is %s and cannot be changed"
-                        % (name, label, existing['id'], existing.get(name))))
             body = build_update(params, existing)
             integration = existing
             if body:
@@ -351,9 +366,10 @@ def run_module():
             module.fail_json(msg="missing to create the %s IdP sync integration: %s" % (label, ', '.join(missing)))
         body = build_create(kind, params)
         if module.check_mode:
-            visible = dict(body)
-            if params['enabled'] is not None:
-                visible['enabled'] = params['enabled']
+            # What the API would answer: enabled unless told otherwise, and
+            # without the connection name, which it never returns.
+            visible = dict((k, v) for k, v in body.items() if k != 'connection_name')
+            visible['enabled'] = params['enabled'] is not False
             result.update(changed=True, integration=visible)
             module.exit_json(**result)
         created, _unused = api.create_idp_sync(kind, body)

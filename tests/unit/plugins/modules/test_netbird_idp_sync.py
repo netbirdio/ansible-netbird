@@ -73,6 +73,7 @@ class ValidatedModule:
         self.check_mode = check_mode
         self.exit_kwargs = None
         self.fail_kwargs = None
+        self.warnings = []
 
     def exit_json(self, **kwargs):
         self.exit_kwargs = kwargs
@@ -83,7 +84,7 @@ class ValidatedModule:
         raise _Exit()
 
     def warn(self, msg):
-        pass
+        self.warnings.append(msg)
 
 
 def shown(item, plain_token=False):
@@ -133,14 +134,13 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
                            last_synced_at='0001-01-01T00:00:00Z')
             created.setdefault('group_prefixes', [])
             created.setdefault('user_group_prefixes', [])
-            if kind in ('scim', 'okta_scim'):
-                created['auth_token'] = TOKEN
-                created.pop('connection_name', None)
+            created['auth_token'] = TOKEN
+            created.pop('connection_name', None)
             stored[kind].append(created)
             return shown(created, plain_token=True), 200
         parts = endpoint.split('/')
         if parts[-1] == 'token':
-            kind, item = by_path['/'.join(parts[:-2])], None
+            kind = by_path['/'.join(parts[:-2])]
             item = find(kind, parts[-2])
             assert method == 'POST', method
             writes.append((method, endpoint, copy.deepcopy(data)))
@@ -569,3 +569,70 @@ class TestOptionsOfAnotherTypeOnRemoval:
         assert writes == []
         assert 'provider' in module.fail_kwargs['msg']
         assert stored['okta_scim'] == [OKTA]
+
+
+class TestRemovalByIdWithAnotherProvider:
+
+    def test_it_fails_and_removes_nothing(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'integration_id': 1, 'provider': 'entra', 'state': 'absent',
+        }, stored={'scim': [SCIM, dict(SCIM, id=2, provider='entra')]})
+        assert writes == []
+        assert 'provider' in module.fail_kwargs['msg']
+        assert 'jumpcloud' in module.fail_kwargs['msg']
+        assert len(stored['scim']) == 2
+
+    def test_the_matching_provider_removes_it(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'integration_id': 1, 'provider': 'jumpcloud', 'state': 'absent',
+        }, stored={'scim': [SCIM]})
+        assert writes == [('DELETE', PATHS['scim'] + '/1', None)]
+
+
+class TestEmptyConnector:
+
+    def test_an_empty_connector_against_none_stored_is_no_change(self, monkeypatch):
+        item = dict((k, v) for k, v in SCIM.items() if k != 'connector_id')
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': '',
+        }, stored={'scim': [item]})
+        assert writes == []
+        assert module.exit_kwargs['changed'] is False
+
+    def test_an_empty_connector_is_not_sent_on_create(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': '',
+        })
+        assert writes == [('POST', PATHS['scim'], {'provider': 'jumpcloud'})]
+
+
+class TestOktaConnectionNameDoesNotChoose:
+
+    def test_a_warning_says_so_for_an_existing_integration(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'okta_scim', 'connection_name': 'staging', 'state': 'absent',
+        }, stored={'okta_scim': [OKTA]}, check_mode=True)
+        assert len(module.warnings) == 1
+        assert 'connection_name' in module.warnings[0]
+
+    def test_no_warning_on_create_or_by_id(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'okta_scim', 'connection_name': 'acme', 'connector_id': 'c',
+        })
+        assert module.warnings == []
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'okta_scim', 'integration_id': 1, 'connection_name': 'acme',
+        }, stored={'okta_scim': [OKTA]})
+        assert module.warnings == []
+
+
+class TestCheckModeCreateLooksLikeARealOne:
+
+    def test_it_is_enabled_and_carries_no_create_only_input(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'okta_scim', 'connection_name': 'acme', 'connector_id': 'c',
+        }, check_mode=True)
+        integration = module.exit_kwargs['integration']
+        assert integration['enabled'] is True
+        assert 'connection_name' not in integration
+        assert integration['connector_id'] == 'c'
