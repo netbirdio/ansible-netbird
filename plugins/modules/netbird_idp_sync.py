@@ -161,13 +161,15 @@ options:
         addresses the only Okta SCIM integration.
     type: str
 notes:
-  - The module checks for another enabled integration of the type before it
-    creates or enables one, in a separate request. NetBird does not enforce
-    this itself, so two tasks that run at the same time against one account
-    can both pass the check and leave two integrations of a type enabled.
-    Run the tasks that create or enable integrations of one type in an
-    account one after another, for example not in parallel from several
-    plays or controllers.
+  - Before it creates or enables an integration, the module checks, in
+    separate requests, that no other integration of the type is enabled
+    and that no enabled integration of the other type uses the same
+    connector. NetBird does not enforce either rule itself, so tasks that
+    run at the same time against one account can all pass the checks and
+    leave two such integrations enabled.
+  - Run every task that creates or enables an IdP sync integration in an
+    account one after another, whatever its O(type), for example not in
+    parallel from several plays or controllers.
 extends_documentation_fragment:
   - community.ansible_netbird.netbird
 attributes:
