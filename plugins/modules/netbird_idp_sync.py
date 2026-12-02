@@ -52,12 +52,16 @@ description:
     users, for example a SCIM integration with the prefix C(okta|acme)
     beside an Okta SCIM integration with the connection name C(acme). The
     API does not return these values, so the module cannot check this.
-    Give every enabled integration a prefix of its own.
+    Give every enabled integration a prefix of its own that no other
+    one's begins with.
   - Groups an integration synced keep their identifiers when it is removed.
-    A later integration whose O(prefix) or O(connection_name) gives the
-    same identifier prefix treats those groups as its own and removes the
-    ones its identity provider does not have. Do not reuse a prefix or a
-    connection name while such groups are still needed.
+    A later integration treats every such group whose identifier starts
+    with its own identifier prefix as its own, and removes the ones its
+    identity provider does not have. The prefixes need not be equal for
+    that. An integration with the prefix C(acme) also claims the groups
+    left by one with the prefix C(acme|prod). Do not give an integration
+    a O(prefix) or O(connection_name) that an earlier one's begins with
+    while those groups are still needed.
   - A sync matches the users it reads to existing NetBird users by email
     address, whatever connector they log in through. A matched user gets
     the name, the groups and the blocked state the identity provider

@@ -865,3 +865,29 @@ class TestTypeOptionsComeFromTheKinds:
             declared |= set(spec['create_only'])
         assert set(netbird_idp_sync.TYPE_OPTIONS) == declared
         assert set(netbird_idp_sync.options_of('scim')) == set(netbird_idp_sync.KINDS['scim']['create_only'])
+
+
+class TestConnectionLostAfterTheCreate:
+
+    def test_the_failure_still_carries_the_created_integration_and_its_token(self, monkeypatch):
+        from ansible_collections.community.ansible_netbird.plugins.module_utils.netbird_api import (
+            NetBirdConnectionError,
+        )
+
+        real = NetBirdAPI.update_idp_sync
+
+        def lost(self, kind, integration_id, data):
+            raise NetBirdConnectionError('the connection was lost', status_code=-1)
+
+        monkeypatch.setattr(NetBirdAPI, 'update_idp_sync', lost)
+        try:
+            module, writes, stored = run_module(monkeypatch, {
+                'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1',
+                'enabled': False,
+            })
+        finally:
+            monkeypatch.setattr(NetBirdAPI, 'update_idp_sync', real)
+        assert module.fail_kwargs['changed'] is True
+        assert module.fail_kwargs['integration']['id'] == 99
+        assert module.fail_kwargs['integration']['auth_token'] == TOKEN
+        assert module.fail_kwargs['status_code'] == -1

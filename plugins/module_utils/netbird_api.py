@@ -7,6 +7,7 @@
 from __future__ import absolute_import, division, print_function
 __metaclass__ = type
 
+import http.client
 import json
 import ssl
 from ansible.module_utils.urls import open_url
@@ -326,6 +327,18 @@ class NetBirdAPI:
         except URLError as e:
             raise NetBirdConnectionError(
                 f"Failed to connect to API: {str(e.reason)}",
+                status_code=-1,
+                response=None,
+            ) from e
+
+        except (OSError, http.client.HTTPException) as e:
+            # A timeout or a dropped connection, most often while the answer
+            # is read. Unlike URLError this can come after the server took
+            # the request, so the caller must be able to report what the
+            # task had already changed.
+            raise NetBirdConnectionError(
+                f"Connection to the API was lost during {method} {endpoint}: {str(e) or type(e).__name__}. "
+                f"The request may have been applied",
                 status_code=-1,
                 response=None,
             ) from e

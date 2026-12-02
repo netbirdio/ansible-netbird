@@ -15,6 +15,11 @@ Run via:
 from __future__ import absolute_import, division, print_function
 __metaclass__ = type
 
+import http.client
+import io
+import socket
+from urllib.error import HTTPError
+
 import pytest
 
 from ansible_collections.community.ansible_netbird.plugins.module_utils import (
@@ -23,6 +28,7 @@ from ansible_collections.community.ansible_netbird.plugins.module_utils import (
 from ansible_collections.community.ansible_netbird.plugins.module_utils.netbird_api import (
     NetBirdAPI,
     NetBirdAPIError,
+    NetBirdConnectionError,
     _q,
 )
 
@@ -124,3 +130,58 @@ class TestRequestTransport:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+class BrokenResponse(FakeResponse):
+    """A response whose body cannot be read: the request itself was sent."""
+
+    def __init__(self, error):
+        super().__init__()
+        self._error = error
+
+    def read(self):
+        raise self._error
+
+
+class TestFailureAfterTheRequestWasSent:
+    """A write the server may have applied must surface as a NetBirdAPIError.
+
+    Modules catch NetBirdAPIError to report what an earlier request in the
+    same task already changed. An error raised while the response is read
+    is not a URLError, so it used to escape as a traceback.
+    """
+
+    @pytest.mark.parametrize('error', [
+        socket.timeout('The read operation timed out'),
+        ConnectionResetError(54, 'Connection reset by peer'),
+        http.client.IncompleteRead(b'{"id": 1'),
+        http.client.RemoteDisconnected('Remote end closed connection without response'),
+    ])
+    def test_a_failed_read_is_a_connection_error(self, monkeypatch, error):
+        monkeypatch.setattr(netbird_api, 'open_url', lambda *a, **kw: BrokenResponse(error))
+        api = NetBirdAPI(FakeModule(), 'https://nb.example.com', 'tok')
+        with pytest.raises(NetBirdConnectionError) as caught:
+            api.put('/api/integrations/scim-idp/1', data={'enabled': False})
+        assert isinstance(caught.value, NetBirdAPIError)
+        assert caught.value.status_code == -1
+        assert 'may have been applied' in str(caught.value)
+
+    def test_a_timeout_while_opening_is_a_connection_error_too(self, monkeypatch):
+        def refuse(*args, **kwargs):
+            raise socket.timeout('timed out')
+
+        monkeypatch.setattr(netbird_api, 'open_url', refuse)
+        api = NetBirdAPI(FakeModule(), 'https://nb.example.com', 'tok')
+        with pytest.raises(NetBirdConnectionError):
+            api.get('/api/users')
+
+    def test_an_http_error_is_still_an_api_error_with_its_status(self, monkeypatch):
+        def refuse(*args, **kwargs):
+            raise HTTPError('https://nb.example.com/api/users', 403, 'Forbidden', {}, io.BytesIO(b'{"message": "no"}'))
+
+        monkeypatch.setattr(netbird_api, 'open_url', refuse)
+        api = NetBirdAPI(FakeModule(), 'https://nb.example.com', 'tok')
+        with pytest.raises(NetBirdAPIError) as caught:
+            api.get('/api/users')
+        assert caught.value.status_code == 403
+        assert not isinstance(caught.value, NetBirdConnectionError)
