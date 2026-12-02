@@ -98,7 +98,7 @@ EXAMPLES = r'''
     models: >-
       {{ reachable.models | selectattr('pricing_known')
          | map('dict2items')
-         | map('selectattr', 'key', 'in', ['id', 'input_per_1k', 'output_per_1k'])
+         | map('rejectattr', 'key', 'in', ['label', 'pricing_known'])
          | map('items2dict') | list }}
     state: present
 '''
