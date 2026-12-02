@@ -724,7 +724,8 @@ deleted and stays when the integration is removed.
 
 A sync removes the users and groups of any other integration of the same
 type, so the module refuses to create or enable an integration while another
-of its type is enabled.
+of its type is enabled. NetBird does not enforce this itself, so do not
+run such tasks for one account at the same time.
 
 On a server with the embedded identity provider, `connector_id` is
 required. Never give the connector of the local users: the integration
