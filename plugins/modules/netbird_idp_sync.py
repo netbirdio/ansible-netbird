@@ -284,10 +284,9 @@ def run_module():
     result = dict(changed=False, integration={})
 
     try:
-        if state == 'present':
-            misplaced = sorted(o for o in TYPE_OPTIONS if params[o] is not None and o not in options_of(kind))
-            if misplaced:
-                module.fail_json(msg="not an option of %s integrations: %s" % (label, ', '.join(misplaced)))
+        misplaced = sorted(o for o in TYPE_OPTIONS if params[o] is not None and o not in options_of(kind))
+        if misplaced:
+            module.fail_json(msg="not an option of %s integrations: %s" % (label, ', '.join(misplaced)))
 
         if integration_id is None and spec['key'] and params[spec['key']] is None:
             module.fail_json(msg="%s or integration_id is required to say which %s integration is meant" % (spec['key'], label))
@@ -331,11 +330,20 @@ def run_module():
                 else:
                     integration, _unused = api.update_idp_sync(kind, existing['id'], body)
                 result['changed'] = True
+            result['integration'] = integration
             if params['regenerate_token']:
                 if not module.check_mode:
-                    integration, _unused = api.regenerate_idp_sync_token(kind, existing['id'])
+                    try:
+                        answer, _unused = api.regenerate_idp_sync_token(kind, existing['id'])
+                    except NetBirdAPIError as e:
+                        module.fail_json(
+                            msg="the token of %s IdP sync integration %s could not be replaced%s: %s" % (
+                                label, existing['id'],
+                                ' (the integration was updated)' if result['changed'] else '', e),
+                            status_code=e.status_code, response=e.response, **result)
+                    # Servers answer with the whole integration or with the token alone.
+                    result['integration'] = dict(integration, **(answer or {}))
                 result['changed'] = True
-            result['integration'] = integration
             module.exit_json(**result)
 
         missing = [name for name in spec['required'] if not params[name]]
