@@ -17,17 +17,21 @@ description:
     from an identity provider into NetBird by SCIM
     (C(/api/integrations/scim-idp)) or Okta SCIM
     (C(/api/integrations/okta-scim-idp)).
-  - An integration has no name and an account may hold several of one
-    O(type). It is addressed by O(integration_id) when given. Otherwise it
+  - An integration has no name. It is addressed by O(integration_id)
+    when given. Otherwise it
     is found among the SCIM integrations by its O(provider), which the
     task must then state. The API returns nothing that tells Okta SCIM
     integrations apart, so there the task addresses the only one. If more than one
     integration matches, the module fails instead of choosing one.
   - NetBird creates an admin service user for every integration. It
     cannot be deleted and stays when the integration is removed.
-  - A sync removes users and groups that came from the integration and
-    are no longer in the identity provider. Disabling or removing an
-    integration removes its synced users who have never logged in.
+  - A sync removes users and groups that came from an integration of
+    its type and are not in the identity provider it just read. Two
+    enabled integrations of one type would therefore remove each other's
+    users and groups, so the module refuses to create an integration, or
+    to enable one, while another of the same type is enabled.
+  - Disabling or removing an integration removes its synced users who
+    have never logged in.
   - This is a NetBird Cloud and Enterprise feature.
 version_added: "1.6.0"
 author:
@@ -56,6 +60,8 @@ options:
       - Whether the integration is enabled.
       - An integration is created enabled. Left out on update, the current
         value is kept.
+      - Enabling fails while another integration of the same O(type) is
+        enabled.
       - The API creates every integration enabled, so V(false) on create
         is a second request. If that request fails, the task fails with
         C(changed) true and the created integration, its SCIM token
@@ -91,7 +97,8 @@ options:
   regenerate_token:
     description:
       - Replace the SCIM token of an existing integration. The old token
-        stops working.
+        stops working. The task fails when the integration does not
+        exist.
       - The task then always reports C(changed) and returns the new token
         in C(integration.auth_token).
     type: bool
@@ -105,9 +112,12 @@ options:
     type: str
   prefix:
     description:
-      - Connection prefix of the SCIM provider, for O(type=scim).
-      - Only used when the integration is created, and only by servers
-        that use Auth0. It is ignored on update.
+      - Connection prefix of the SCIM provider, for O(type=scim). NetBird
+        puts it in front of the identifiers of the groups it syncs.
+      - Required to create a SCIM integration on a server that uses Auth0,
+        optional on a server with the embedded identity provider.
+      - Only used when the integration is created. The API does not
+        return it, so it is not compared, and it is ignored on update.
     type: str
   connection_name:
     description:
@@ -150,7 +160,7 @@ EXAMPLES = r'''
     api_url: "https://netbird.example.com"
     api_token: "{{ netbird_token }}"
     type: scim
-    provider: jumpcloud
+    integration_id: "{{ scim.integration.id }}"
     regenerate_token: true
   register: scim
   no_log: true
@@ -214,8 +224,8 @@ IMMUTABLE = {'scim': ('provider',)}
 
 
 def options_of(kind):
-    """Every type-specific option the kind takes."""
-    return set(KINDS[kind]['required']) | set(KINDS[kind]['create_only'])
+    """Every type-specific option the kind takes. All of them are create inputs."""
+    return set(KINDS[kind]['create_only'])
 
 
 def find_matches(integrations, kind, params):
@@ -301,6 +311,7 @@ def run_module():
             module.fail_json(msg="%s or integration_id is required to say which %s integration is meant" % (spec['key'], label))
 
         existing = None
+        integrations = None
         if integration_id is not None:
             try:
                 existing, _unused = api.get_idp_sync(kind, integration_id)
@@ -329,6 +340,23 @@ def run_module():
                     "connection_name was not used to find the Okta SCIM integration: the API does not return it, "
                     "so the task addresses the only Okta SCIM integration (id %s)" % existing['id'])
 
+        def refuse_second_active(action):
+            """Fail when another integration of the type is enabled.
+
+            A sync removes the synced users and groups of every integration of
+            its type that it did not just read, not only its own.
+            """
+            others = integrations
+            if others is None:
+                others, _unused = api.list_idp_syncs(kind)
+            active = [i for i in others or [] if i.get('enabled') and (not existing or i.get('id') != existing['id'])]
+            if active:
+                module.fail_json(msg=(
+                    "%s refused: %s IdP sync integration id %s is enabled. A sync of one integration removes the "
+                    "users and groups synced by any other integration of the same type, so only one of a type "
+                    "may be enabled. Disable or remove the other one first"
+                    % (action, label, ', '.join(str(i.get('id')) for i in active))))
+
         if state == 'absent':
             if existing:
                 if not module.check_mode:
@@ -338,6 +366,8 @@ def run_module():
 
         if existing:
             body = build_update(params, existing)
+            if body.get('enabled'):
+                refuse_second_active("enabling %s IdP sync integration %s" % (label, existing['id']))
             integration = existing
             if body:
                 if module.check_mode:
@@ -361,6 +391,11 @@ def run_module():
                 result['changed'] = True
             module.exit_json(**result)
 
+        if params['regenerate_token']:
+            module.fail_json(msg=(
+                "regenerate_token needs an existing %s IdP sync integration and none was found; "
+                "a new integration is created without it and returns its token" % label))
+        refuse_second_active("creating a second %s IdP sync integration" % label)
         missing = [name for name in spec['required'] if not params[name]]
         if missing:
             module.fail_json(msg="missing to create the %s IdP sync integration: %s" % (label, ', '.join(missing)))

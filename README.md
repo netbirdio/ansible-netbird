@@ -722,6 +722,10 @@ integration or sets `regenerate_token: true`.
 NetBird creates an admin service user for every integration. It cannot be
 deleted and stays when the integration is removed.
 
+A sync removes the users and groups of any other integration of the same
+type, so the module refuses to create or enable an integration while another
+of its type is enabled.
+
 On a server with the embedded identity provider, `connector_id` is
 required. Never give the connector of the local users: the integration
 would take over users whose email address matches a synced one, the

@@ -101,6 +101,7 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
 
     ``stored`` maps a kind to the integrations the fake server holds. Returns
     ``(module, writes, stored)`` with every write as ``(method, endpoint, body)``.
+    ``module.requests`` lists every request, reads included.
     ``put_error`` is ``(status, message)`` for a server that refuses updates,
     ``token_error`` the same for token replacement. ``token_only`` makes the
     token call answer with the token alone, as the API reference describes.
@@ -108,11 +109,13 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
     stored = dict((kind, copy.deepcopy(list((stored or {}).get(kind, [])))) for kind in PATHS)
     by_path = dict((path, kind) for kind, path in PATHS.items())
     writes = []
+    requests = []
     holder = {}
 
     def module_factory(**kwargs):
         module = ValidatedModule(dict(BASE, **params), check_mode, **kwargs)
         holder['module'] = module
+        module.requests = requests
         if module._result.error_messages:
             module.fail_json(msg=' '.join(module._result.error_messages))
         return module
@@ -124,6 +127,7 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
         raise NetBirdAPIError('integration not found', status_code=404)
 
     def fake_request(self, method, endpoint, data=None, params=None):
+        requests.append((method, endpoint))
         if endpoint in by_path:
             kind = by_path[endpoint]
             if method == 'GET':
@@ -221,13 +225,6 @@ class TestCreate:
         assert writes == []
         assert missing in module.fail_kwargs['msg']
 
-    def test_another_scim_provider_is_a_second_integration(self, monkeypatch):
-        module, writes, stored = run_module(monkeypatch, {
-            'type': 'scim', 'provider': 'onelogin', 'connector_id': 'conn-2',
-        }, stored={'scim': [SCIM]})
-        assert [w[:2] for w in writes] == [('POST', PATHS['scim'])]
-        assert len(stored['scim']) == 2
-
 
 class TestNoChange:
 
@@ -318,7 +315,7 @@ class TestOptionsOfAnotherType:
     ])
     def test_they_fail_before_any_request(self, monkeypatch, params, named):
         module, writes, stored = run_module(monkeypatch, params)
-        assert writes == []
+        assert module.requests == []
         assert named in module.fail_kwargs['msg']
 
 
@@ -348,12 +345,14 @@ class TestToken:
         assert writes == []
         assert module.exit_kwargs['changed'] is True
 
-    def test_a_create_does_not_also_regenerate(self, monkeypatch):
+    def test_a_new_token_for_an_integration_that_does_not_exist_fails(self, monkeypatch):
         module, writes, stored = run_module(monkeypatch, {
             'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'c',
             'regenerate_token': True,
         })
-        assert [w[:2] for w in writes] == [('POST', PATHS['scim'])]
+        assert writes == []
+        assert 'regenerate_token' in module.fail_kwargs['msg']
+        assert stored['scim'] == []
 
 
 class TestSeveralOfOneKind:
@@ -439,7 +438,7 @@ class TestWhichIntegration:
     ])
     def test_a_task_that_names_none_fails_before_any_request(self, monkeypatch, params, named):
         module, writes, stored = run_module(monkeypatch, params, stored={'scim': [SCIM]})
-        assert writes == []
+        assert module.requests == []
         assert named in module.fail_kwargs['msg']
         assert 'integration_id' in module.fail_kwargs['msg']
 
@@ -636,3 +635,70 @@ class TestCheckModeCreateLooksLikeARealOne:
         assert integration['enabled'] is True
         assert 'connection_name' not in integration
         assert integration['connector_id'] == 'c'
+
+
+class TestSecondActiveIntegrationOfAType:
+
+    OFF = dict(SCIM, enabled=False)
+
+    def test_a_create_beside_an_enabled_one_fails_and_names_it(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'onelogin', 'connector_id': 'conn-2',
+        }, stored={'scim': [SCIM]})
+        assert writes == []
+        assert 'id 1' in module.fail_kwargs['msg']
+        assert 'enabled' in module.fail_kwargs['msg']
+        assert len(stored['scim']) == 1
+
+    def test_it_fails_in_check_mode_and_when_created_disabled(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'onelogin', 'connector_id': 'conn-2',
+            'enabled': False,
+        }, stored={'scim': [SCIM]}, check_mode=True)
+        assert writes == []
+        assert module.exit_kwargs is None
+        assert 'id 1' in module.fail_kwargs['msg']
+
+    def test_a_create_beside_a_disabled_one_is_allowed(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'onelogin', 'connector_id': 'conn-2',
+        }, stored={'scim': [self.OFF]})
+        assert module.fail_kwargs is None, module.fail_kwargs
+        assert [w[:2] for w in writes] == [('POST', PATHS['scim'])]
+
+    def test_the_other_type_does_not_count(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'c',
+        }, stored={'okta_scim': [OKTA]})
+        assert module.fail_kwargs is None, module.fail_kwargs
+        assert [w[:2] for w in writes] == [('POST', PATHS['scim'])]
+
+    def test_enabling_one_beside_an_enabled_one_fails(self, monkeypatch):
+        both = {'scim': [SCIM, dict(self.OFF, id=2, provider='onelogin')]}
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'onelogin', 'enabled': True,
+        }, stored=both)
+        assert writes == []
+        assert 'id 1' in module.fail_kwargs['msg']
+        assert stored['scim'][1]['enabled'] is False
+
+    def test_enabling_by_id_beside_an_enabled_one_fails(self, monkeypatch):
+        both = {'okta_scim': [OKTA, dict(OKTA, id=2, enabled=False)]}
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'okta_scim', 'integration_id': 2, 'enabled': True,
+        }, stored=both)
+        assert writes == []
+        assert 'id 1' in module.fail_kwargs['msg']
+
+    def test_enabling_the_only_one_is_allowed(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'enabled': True,
+        }, stored={'scim': [self.OFF]})
+        assert writes == [('PUT', PATHS['scim'] + '/1', {'enabled': True})]
+
+    def test_other_changes_to_one_of_two_are_allowed(self, monkeypatch):
+        both = {'scim': [SCIM, dict(self.OFF, id=2, provider='onelogin')]}
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'onelogin', 'group_prefixes': ['x-'],
+        }, stored=both)
+        assert writes == [('PUT', PATHS['scim'] + '/2', {'group_prefixes': ['x-']})]
