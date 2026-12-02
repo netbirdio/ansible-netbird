@@ -44,6 +44,15 @@ description:
     the old integration left and can remove them later. Before enabling a
     replacement, remove the old integration and check which synced users
     and groups are left.
+  - On a server without the embedded identity provider there is no
+    connector, and the identifiers of synced users and groups start with
+    the O(prefix) of a SCIM integration or with C(okta|<connection_name>)
+    for an Okta SCIM integration. Two enabled integrations whose
+    identifiers start the same way take over and can remove each other's
+    users, for example a SCIM integration with the prefix C(okta|acme)
+    beside an Okta SCIM integration with the connection name C(acme). The
+    API does not return these values, so the module cannot check this.
+    Give every enabled integration a prefix of its own.
   - Groups an integration synced keep their identifiers when it is removed.
     A later integration whose O(prefix) or O(connection_name) gives the
     same identifier prefix treats those groups as its own and removes the
@@ -103,6 +112,8 @@ options:
         its current connector when it disables or removes the integration,
         so a change would leave the users on the old connector behind.
         Remove the integration and recreate it to use another connector.
+        A task that states another connector than the integration has
+        fails, for O(state=absent) too.
       - A SCIM and an Okta SCIM integration must not share a connector.
         NetBird gives a user from either the same identifier there, so
         each integration would take over the other's users. The module
@@ -208,12 +219,14 @@ EXAMPLES = r'''
   register: scim
   no_log: true
 
-- name: Replace the token of SCIM integration 1
+# The integration must exist already, in check mode too. Set
+# scim_integration_id to the id of the integration whose token is replaced.
+- name: Replace the token of an existing SCIM integration
   community.ansible_netbird.netbird_idp_sync:
     api_url: "https://netbird.example.com"
     api_token: "{{ netbird_token }}"
     type: scim
-    integration_id: 1
+    integration_id: "{{ scim_integration_id }}"
     regenerate_token: true
   register: scim
   no_log: true
@@ -412,6 +425,12 @@ def run_module():
                     module.fail_json(msg=(
                         "%s of %s IdP sync integration %s is %s, not %s, and cannot be changed"
                         % (name, label, existing['id'], existing.get(name), params[name])))
+            if params['connector_id'] is not None and differs('connector_id', existing.get('connector_id'), params['connector_id']):
+                module.fail_json(msg=(
+                    "connector_id of %s IdP sync integration %s is %s, not %s, and cannot be changed: NetBird finds "
+                    "an integration's users by its current connector when it disables or removes it, so the users "
+                    "on the old connector would be left behind. To use another connector, remove the integration "
+                    "and recreate it" % (label, existing['id'], existing.get('connector_id'), params['connector_id'])))
             if integration_id is None and spec['key'] is None and params['connection_name'] is not None:
                 module.warn(
                     "connection_name was not used to find the Okta SCIM integration: the API does not return it, "
@@ -457,12 +476,6 @@ def run_module():
 
         if existing:
             body = build_update(params, existing)
-            if params['connector_id'] is not None and differs('connector_id', existing.get('connector_id'), params['connector_id']):
-                module.fail_json(msg=(
-                    "connector_id of %s IdP sync integration %s is %s and cannot be changed: NetBird finds an "
-                    "integration's users by its current connector when it disables or removes it, so the users on "
-                    "the old connector would be left behind. Remove the integration and recreate it with the new "
-                    "connector" % (label, existing['id'], existing.get('connector_id'))))
             if body.get('enabled'):
                 refuse_second_active(
                     "enabling %s IdP sync integration %s" % (label, existing['id']), existing.get('connector_id'))

@@ -727,9 +727,20 @@ class TestConnectorCannotChange:
         }, stored={'scim': [SCIM]})
         assert writes == [('PUT', PATHS['scim'] + '/1', {'enabled': False})]
 
-    def test_removal_does_not_care_about_the_connector_stated(self, monkeypatch):
+    def test_removal_naming_another_connector_fails_and_removes_nothing(self, monkeypatch):
         module, writes, stored = run_module(monkeypatch, {
             'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-2',
+            'state': 'absent',
+        }, stored={'scim': [SCIM]})
+        assert writes == []
+        assert 'connector_id' in module.fail_kwargs['msg']
+        assert 'conn-1' in module.fail_kwargs['msg']
+        assert 'conn-2' in module.fail_kwargs['msg']
+        assert len(stored['scim']) == 1
+
+    def test_removal_naming_the_same_connector_removes_it(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1',
             'state': 'absent',
         }, stored={'scim': [SCIM]})
         assert writes == [('DELETE', PATHS['scim'] + '/1', None)]
