@@ -90,13 +90,15 @@ class ValidatedModule:
 def shown(item, plain_token=False):
     """An integration as the API returns it: the token masked."""
     out = copy.deepcopy(item)
+    if 'prefix' in out:
+        out['prefix'] = ''
     if 'auth_token' in out and not plain_token:
         out['auth_token'] = out['auth_token'][:7] + '*' * 33
     return out
 
 
 def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=None,
-               token_only=False, token_error=None):
+               token_only=False, token_error=None, no_api=False):
     """Drive netbird_idp_sync.main().
 
     ``stored`` maps a kind to the integrations the fake server holds. Returns
@@ -105,6 +107,7 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
     ``put_error`` is ``(status, message)`` for a server that refuses updates,
     ``token_error`` the same for token replacement. ``token_only`` makes the
     token call answer with the token alone, as the API reference describes.
+    ``no_api`` is a server that does not have these endpoints at all.
     """
     stored = dict((kind, copy.deepcopy(list((stored or {}).get(kind, [])))) for kind in PATHS)
     by_path = dict((path, kind) for kind, path in PATHS.items())
@@ -128,6 +131,8 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
 
     def fake_request(self, method, endpoint, data=None, params=None):
         requests.append((method, endpoint))
+        if no_api:
+            raise NetBirdAPIError('404 page not found', status_code=404)
         if endpoint in by_path:
             kind = by_path[endpoint]
             if method == 'GET':
@@ -280,15 +285,6 @@ class TestUpdate:
             'type': 'okta_scim', 'enabled': False,
         }, stored={'okta_scim': [OKTA]})
         assert writes == [('PUT', PATHS['okta_scim'] + '/1', {'enabled': False})]
-
-    def test_the_connector_is_changed(self, monkeypatch):
-        module, writes, stored = run_module(monkeypatch, {
-            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-2',
-        }, stored={'scim': [SCIM]})
-        assert writes == [('PUT', PATHS['scim'] + '/1', {'connector_id': 'conn-2'})]
-
-
-class TestWhatCannotChange:
 
     def test_another_provider_by_id_fails(self, monkeypatch):
         module, writes, stored = run_module(monkeypatch, {
@@ -704,31 +700,94 @@ class TestSecondActiveIntegrationOfAType:
         assert writes == [('PUT', PATHS['scim'] + '/2', {'group_prefixes': ['x-']})]
 
 
-class TestDisableAndChangeConnectorTogether:
+class TestConnectorOfAnActiveIntegration:
 
-    def test_it_fails_and_writes_nothing(self, monkeypatch):
+    def test_a_connector_change_alone_fails_and_writes_nothing(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-2',
+        }, stored={'scim': [SCIM]})
+        assert writes == []
+        assert 'connector_id' in module.fail_kwargs['msg']
+        assert 'conn-1' in module.fail_kwargs['msg']
+        assert 'disable' in module.fail_kwargs['msg'].lower()
+        assert stored['scim'][0]['connector_id'] == 'conn-1'
+
+    def test_together_with_disabling_it_fails_too(self, monkeypatch):
         module, writes, stored = run_module(monkeypatch, {
             'type': 'scim', 'provider': 'jumpcloud', 'enabled': False,
             'connector_id': 'conn-2',
         }, stored={'scim': [SCIM]})
         assert writes == []
         assert 'connector_id' in module.fail_kwargs['msg']
-        assert 'enabled' in module.fail_kwargs['msg']
-        assert stored['scim'][0]['connector_id'] == 'conn-1'
 
-    def test_disabling_with_the_same_connector_stated_is_allowed(self, monkeypatch):
+    def test_it_fails_in_check_mode(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'okta_scim', 'connector_id': 'conn-2',
+        }, stored={'okta_scim': [OKTA]}, check_mode=True)
+        assert module.exit_kwargs is None
+        assert 'connector_id' in module.fail_kwargs['msg']
+
+    def test_the_same_connector_stated_while_disabling_is_allowed(self, monkeypatch):
         module, writes, stored = run_module(monkeypatch, {
             'type': 'scim', 'provider': 'jumpcloud', 'enabled': False,
             'connector_id': 'conn-1',
         }, stored={'scim': [SCIM]})
         assert writes == [('PUT', PATHS['scim'] + '/1', {'enabled': False})]
 
-    def test_changing_the_connector_of_one_already_disabled_is_allowed(self, monkeypatch):
+    def test_the_connector_of_a_disabled_integration_is_changed(self, monkeypatch):
         module, writes, stored = run_module(monkeypatch, {
-            'type': 'scim', 'provider': 'jumpcloud', 'enabled': False,
-            'connector_id': 'conn-2',
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-2',
         }, stored={'scim': [dict(SCIM, enabled=False)]})
+        assert module.fail_kwargs is None, module.fail_kwargs
         assert writes == [('PUT', PATHS['scim'] + '/1', {'connector_id': 'conn-2'})]
+
+    def test_a_disabled_one_gets_a_connector_and_is_enabled_in_one_task(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-2',
+            'enabled': True,
+        }, stored={'scim': [dict(SCIM, enabled=False)]})
+        assert writes == [('PUT', PATHS['scim'] + '/1', {
+            'enabled': True, 'connector_id': 'conn-2'})]
+
+
+class TestPrefix:
+
+    def test_it_goes_into_the_create_request_and_is_not_in_the_answer(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'prefix': 'jc', 'connector_id': 'c',
+        })
+        assert writes == [('POST', PATHS['scim'], {
+            'provider': 'jumpcloud', 'prefix': 'jc', 'connector_id': 'c'})]
+        assert module.exit_kwargs['integration'].get('prefix') == ''
+
+    def test_a_rerun_with_the_prefix_is_no_change(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'prefix': 'jc',
+        }, stored={'scim': [dict(SCIM, prefix='jc')]})
+        assert writes == []
+        assert module.exit_kwargs['changed'] is False
+
+
+class TestServerWithoutTheApi:
+
+    @pytest.mark.parametrize('params', [
+        {'type': 'scim', 'integration_id': 5, 'state': 'absent'},
+        {'type': 'okta_scim', 'integration_id': 5, 'enabled': False},
+        {'type': 'scim', 'provider': 'jumpcloud', 'state': 'absent'},
+    ])
+    def test_it_fails_and_says_the_api_is_not_there(self, monkeypatch, params):
+        module, writes, stored = run_module(monkeypatch, params, no_api=True)
+        assert module.exit_kwargs is None
+        assert module.fail_kwargs['status_code'] == 404
+        assert 'not available' in module.fail_kwargs['msg']
+
+    def test_a_missing_integration_on_a_server_with_the_api_is_still_no_change(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'integration_id': 5, 'state': 'absent',
+        }, stored={'scim': [SCIM]})
+        assert module.fail_kwargs is None, module.fail_kwargs
+        assert module.exit_kwargs['changed'] is False
+        assert module.requests == [('GET', PATHS['scim'] + '/5'), ('GET', PATHS['scim'])]
 
 
 class TestNewTokenForARemoval:

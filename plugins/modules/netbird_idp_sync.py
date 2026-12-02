@@ -31,14 +31,24 @@ description:
     users and groups, so the module refuses to create an integration, or
     to enable one, while another of the same type is enabled.
   - Disabling or removing an integration removes its synced users who
-    have never logged in.
+    have never logged in. The other users and the groups it synced stay
+    and are no longer tied to it.
+  - The refusal of a second enabled integration looks only at whether
+    another one is enabled. It does not make replacing an integration by
+    another of the same type safe. NetBird can disable an integration
+    itself without that cleanup, a sync that is running can finish after
+    the integration was disabled, and the first sync of the replacement
+    removes users and groups of its type that are not in its identity
+    provider. Before enabling a replacement, remove the old integration
+    and check which synced users and groups are left.
   - A sync matches the users it reads to existing NetBird users by email
     address, whatever connector they log in through. A matched user gets
     the name, the groups and the blocked state the identity provider
     reports. Keep the email addresses of local administrators out of
     what the identity provider provisions, so that a sync cannot block
     them or change their groups.
-  - This is a NetBird Cloud and Enterprise feature.
+  - This is a NetBird Cloud and Enterprise feature. On a server without
+    it the module fails with a message that says so.
 version_added: "1.6.0"
 author:
   - NetBird (@netbirdio)
@@ -73,9 +83,6 @@ options:
         C(changed) true and the created integration, its SCIM token
         included, in C(integration).
       - Disabling removes the synced users who have never logged in.
-        It cannot be combined with another O(connector_id) in one task,
-        because NetBird would then look for those users on the new
-        connector. Disable first, then change the connector.
     type: bool
   connector_id:
     description:
@@ -84,6 +91,11 @@ options:
         M(community.ansible_netbird.netbird_idp).
       - Required on a server with the embedded identity provider, and
         refused on any other.
+      - It can only be changed while the integration is disabled, and the
+        task that disables it must not change it. NetBird finds the users
+        of an integration by its current connector when it disables or
+        removes the integration, so changing the connector of an enabled
+        integration would leave the users on the old connector behind.
       - Do not give the connector of the local users (C(local)). An
         existing user on the integration's connector whose email address
         matches a synced one comes under the integration, and a later
@@ -123,7 +135,12 @@ options:
   prefix:
     description:
       - Connection prefix of the SCIM provider, for O(type=scim). NetBird
-        puts it in front of the identifiers of the groups it syncs.
+        puts it in front of the identifiers of the groups it syncs. On a
+        server without the embedded identity provider it also puts it in
+        front of the identifiers of the users, and finds the users of the
+        integration by it when the integration is disabled or removed.
+      - It cannot be set or changed after the integration is created, so
+        choose it before the first sync.
       - Required to create a SCIM integration on a server that uses Auth0,
         optional on a server with the embedded identity provider.
       - Only used when the integration is created. The API does not
@@ -237,6 +254,11 @@ KINDS = {
 UPDATABLE = ('enabled', 'connector_id', 'group_prefixes', 'user_group_prefixes')
 PREFIX_LISTS = ('group_prefixes', 'user_group_prefixes')
 TYPE_OPTIONS = tuple(sorted(set(o for spec in KINDS.values() for o in spec['create_only'])))
+UNAVAILABLE_MSG = (
+    "the IdP sync API is not available on this server (HTTP 404). "
+    "IdP sync is a NetBird Cloud and Enterprise feature; a self-hosted "
+    "Community server does not provide it."
+)
 # Create inputs the API does not return.
 NOT_RETURNED = ('prefix', 'connection_name')
 # Stored at create and never changed by the server afterwards.
@@ -333,6 +355,16 @@ def run_module():
         if integration_id is None and spec['key'] and params[spec['key']] is None:
             module.fail_json(msg="%s or integration_id is required to say which %s integration is meant" % (spec['key'], label))
 
+        def list_all():
+            """The integrations of the type; fails when the server has no such API."""
+            try:
+                items, _unused = api.list_idp_syncs(kind)
+            except NetBirdAPIError as e:
+                if e.status_code == 404:
+                    module.fail_json(msg=UNAVAILABLE_MSG, status_code=404)
+                raise
+            return items
+
         existing = None
         integrations = None
         if integration_id is not None:
@@ -341,10 +373,12 @@ def run_module():
             except NetBirdAPIError as e:
                 if e.status_code != 404:
                     raise
+                # 404 means either no such integration or no such endpoint.
+                integrations = list_all()
             if existing is None and state == 'present':
                 module.fail_json(msg="%s IdP sync integration %s does not exist" % (label, integration_id))
         else:
-            integrations, _unused = api.list_idp_syncs(kind)
+            integrations = list_all()
             matches = find_matches(integrations, kind, params)
             if len(matches) > 1:
                 module.fail_json(msg=(
@@ -371,7 +405,7 @@ def run_module():
             """
             others = integrations
             if others is None:
-                others, _unused = api.list_idp_syncs(kind)
+                others = list_all()
             active = [i for i in others or [] if i.get('enabled') and (not existing or i.get('id') != existing['id'])]
             if active:
                 module.fail_json(msg=(
@@ -389,11 +423,12 @@ def run_module():
 
         if existing:
             body = build_update(params, existing)
-            if body.get('enabled') is False and 'connector_id' in body:
+            if 'connector_id' in body and existing.get('enabled'):
                 module.fail_json(msg=(
-                    "enabled=false and another connector_id cannot be applied to %s IdP sync integration %s in one task: "
-                    "NetBird would switch the connector before it removes the synced users who never logged in, and "
-                    "miss those on the current connector (%s). Disable it first, then change connector_id in a second task"
+                    "connector_id of %s IdP sync integration %s cannot be changed from %s while the integration is "
+                    "enabled: NetBird finds an integration's users by its current connector when it disables or "
+                    "removes it, so the users on the old connector would be left behind. Disable the integration "
+                    "in a task of its own first, then change connector_id"
                     % (label, existing['id'], existing.get('connector_id'))))
             if body.get('enabled'):
                 refuse_second_active("enabling %s IdP sync integration %s" % (label, existing['id']))
