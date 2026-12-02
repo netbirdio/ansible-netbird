@@ -1,0 +1,375 @@
+#!/usr/bin/python
+# -*- coding: utf-8 -*-
+# Copyright: (c) 2026, Community
+# GNU General Public License v3.0+ (see COPYING or https://www.gnu.org/licenses/gpl-3.0.txt)
+
+"""Ansible module for managing NetBird IdP sync integrations."""
+
+from __future__ import absolute_import, division, print_function
+__metaclass__ = type
+
+DOCUMENTATION = r'''
+---
+module: netbird_idp_sync
+short_description: Manage NetBird IdP sync integrations
+description:
+  - Create, update, and delete the integrations that sync users and groups
+    from an identity provider into NetBird by SCIM
+    (C(/api/integrations/scim-idp)) or Okta SCIM
+    (C(/api/integrations/okta-scim-idp)).
+  - An integration has no name and an account may hold several of one
+    O(type). It is addressed by O(integration_id) when given. Otherwise it
+    is found among the SCIM integrations by its O(provider), which the
+    task must then state. The API returns nothing that tells Okta SCIM
+    integrations apart, so there the task addresses the only one. If more than one
+    integration matches, the module fails instead of choosing one.
+  - NetBird creates an admin service user for every integration. It
+    cannot be deleted and stays when the integration is removed.
+  - A sync removes users and groups that came from the integration and
+    are no longer in the identity provider. Disabling or removing an
+    integration removes its synced users who have never logged in.
+  - This is a NetBird Cloud and Enterprise feature.
+version_added: "1.6.0"
+author:
+  - NetBird (@netbirdio)
+options:
+  state:
+    description:
+      - The desired state of the integration.
+    type: str
+    choices: ['present', 'absent']
+    default: present
+  type:
+    description:
+      - The kind of integration. It cannot be changed.
+    type: str
+    choices: ['scim', 'okta_scim']
+    required: true
+  integration_id:
+    description:
+      - Numeric identifier of the integration within its O(type), as
+        returned by the API.
+      - When given, the integration is addressed by this id.
+    type: int
+  enabled:
+    description:
+      - Whether the integration is enabled.
+      - An integration is created enabled. Left out on update, the current
+        value is kept.
+      - The API creates every integration enabled, so V(false) on create
+        is a second request. If that request fails, the task fails with
+        C(changed) true and the created integration, its SCIM token
+        included, in C(integration).
+      - Disabling removes the synced users who have never logged in.
+    type: bool
+  connector_id:
+    description:
+      - Identifier of the identity provider connector the synced users log
+        in through, as returned in C(id) by
+        M(community.ansible_netbird.netbird_idp).
+      - Required on a server with the embedded identity provider, and
+        refused on any other.
+      - Do not give the connector of the local users (C(local)). The
+        integration would take over users on that connector whose email
+        address matches a synced one, the administrators included, and a
+        later sync can block or remove them.
+    type: str
+  group_prefixes:
+    description:
+      - Only groups whose name starts with one of these prefixes are
+        synced. An empty list syncs all groups.
+      - Left out on update, the current list is kept.
+    type: list
+    elements: str
+  user_group_prefixes:
+    description:
+      - Only users in a group whose name starts with one of these prefixes
+        are synced. An empty list syncs all users.
+      - Left out on update, the current list is kept.
+    type: list
+    elements: str
+  regenerate_token:
+    description:
+      - Replace the SCIM token of an existing integration. The old token
+        stops working.
+      - The task then always reports C(changed) and returns the new token
+        in C(integration.auth_token).
+    type: bool
+    default: false
+  provider:
+    description:
+      - Name of the SCIM identity provider, for O(type=scim). Any text.
+      - Required to create a SCIM integration, and used to find it.
+      - It cannot be changed. Giving another provider together with
+        O(integration_id) fails the task.
+    type: str
+  prefix:
+    description:
+      - Connection prefix of the SCIM provider, for O(type=scim).
+      - Only used when the integration is created, and only by servers
+        that use Auth0. It is ignored on update.
+    type: str
+  connection_name:
+    description:
+      - Name of the Okta connection, for O(type=okta_scim).
+      - Required to create an Okta SCIM integration. The API does not
+        return it, so it is not compared, and it is ignored on update.
+    type: str
+extends_documentation_fragment:
+  - community.ansible_netbird.netbird
+attributes:
+  check_mode:
+    description: Can run in C(check_mode) and predict changes without modifying the target.
+    support: full
+  diff_mode:
+    description: This module does not report a diff of the changes it makes.
+    support: none
+requirements:
+  - python >= 3.9
+'''
+
+EXAMPLES = r'''
+- name: Accept SCIM pushes from JumpCloud for the groups starting with netbird-
+  community.ansible_netbird.netbird_idp_sync:
+    api_url: "https://netbird.example.com"
+    api_token: "{{ netbird_token }}"
+    type: scim
+    provider: jumpcloud
+    connector_id: "{{ jumpcloud_connector.identity_provider.id }}"
+    group_prefixes:
+      - netbird-
+    state: present
+  register: scim
+  no_log: true
+
+- name: Replace the SCIM token
+  community.ansible_netbird.netbird_idp_sync:
+    api_url: "https://netbird.example.com"
+    api_token: "{{ netbird_token }}"
+    type: scim
+    provider: jumpcloud
+    regenerate_token: true
+  register: scim
+  no_log: true
+
+- name: Disable the Okta SCIM integration
+  community.ansible_netbird.netbird_idp_sync:
+    api_url: "https://netbird.example.com"
+    api_token: "{{ netbird_token }}"
+    type: okta_scim
+    enabled: false
+
+- name: Remove the SCIM integration
+  community.ansible_netbird.netbird_idp_sync:
+    api_url: "https://netbird.example.com"
+    api_token: "{{ netbird_token }}"
+    type: scim
+    provider: jumpcloud
+    state: absent
+'''
+
+RETURN = r'''
+integration:
+  description:
+    - The integration.
+    - C(auth_token) is the whole token only when the task created the
+      integration or regenerated the token. Otherwise it is masked. Keep it out of logs with C(no_log).
+    - With O(state=absent), the integration that was removed, or an empty
+      dict when there was none.
+    - In check mode, the integration as the task would leave it.
+  returned: success
+  type: dict
+  sample:
+    id: 1
+    provider: jumpcloud
+    connector_id: "d5m8k2rl0ubs73c9n1pg"
+    enabled: true
+    group_prefixes: ["netbird-"]
+    user_group_prefixes: []
+    auth_token: "nbs_abc*********************************"
+    last_synced_at: "0001-01-01T00:00:00Z"
+'''
+
+from ansible.module_utils.basic import AnsibleModule
+from ansible_collections.community.ansible_netbird.plugins.module_utils.netbird_api import (
+    NetBirdAPI,
+    NetBirdAPIError,
+    netbird_argument_spec
+)
+
+# Per type: the option that tells integrations apart (None when the API
+# returns none), what a create needs, and what only a create takes.
+KINDS = {
+    'scim': dict(label='SCIM', key='provider', required=('provider',), create_only=('provider', 'prefix')),
+    'okta_scim': dict(label='Okta SCIM', key=None, required=('connection_name',), create_only=('connection_name',)),
+}
+UPDATABLE = ('enabled', 'connector_id', 'group_prefixes', 'user_group_prefixes')
+PREFIX_LISTS = ('group_prefixes', 'user_group_prefixes')
+TYPE_OPTIONS = ('provider', 'prefix', 'connection_name')
+# Stored at create and never changed by the server afterwards.
+IMMUTABLE = {'scim': ('provider',)}
+
+
+def options_of(kind):
+    """Every type-specific option the kind takes."""
+    return set(KINDS[kind]['required']) | set(KINDS[kind]['create_only'])
+
+
+def find_matches(integrations, kind, params):
+    """Integrations of the kind the task addresses without an id."""
+    key = KINDS[kind]['key']
+    if key is None:
+        return list(integrations or [])
+    return [i for i in integrations or [] if i.get(key) == params[key]]
+
+
+def differs(option, current, desired):
+    """Compare one stated value with the current one. Prefix lists have no order."""
+    if option in PREFIX_LISTS:
+        return sorted(current or []) != sorted(desired or [])
+    return current != desired
+
+
+def build_create(kind, params):
+    """The create request: everything the task states that a create takes."""
+    names = list(KINDS[kind]['create_only']) + [o for o in UPDATABLE if o != 'enabled']
+    return dict((name, params[name]) for name in names if params[name] is not None)
+
+
+def build_update(params, current):
+    """The fields a partial update has to carry: only stated values that differ."""
+    return dict(
+        (name, params[name]) for name in UPDATABLE
+        if params[name] is not None and differs(name, current.get(name), params[name]))
+
+
+def run_module():
+    """Main module execution."""
+    argument_spec = netbird_argument_spec()
+    argument_spec.update(
+        state=dict(type='str', choices=['present', 'absent'], default='present'),
+        type=dict(type='str', required=True, choices=['scim', 'okta_scim']),
+        integration_id=dict(type='int'),
+        enabled=dict(type='bool'),
+        connector_id=dict(type='str'),
+        group_prefixes=dict(type='list', elements='str'),
+        user_group_prefixes=dict(type='list', elements='str'),
+        # Names a behaviour; it is not the token.
+        regenerate_token=dict(type='bool', default=False, no_log=False),
+        provider=dict(type='str'),
+        prefix=dict(type='str'),
+        connection_name=dict(type='str'),
+    )
+
+    module = AnsibleModule(
+        argument_spec=argument_spec,
+        supports_check_mode=True,
+    )
+
+    api = NetBirdAPI(
+        module,
+        module.params['api_url'],
+        module.params['api_token'],
+        module.params['validate_certs'],
+        timeout=module.params['timeout'],
+    )
+
+    params = module.params
+    state = params['state']
+    kind = params['type']
+    spec = KINDS[kind]
+    label = spec['label']
+    integration_id = params['integration_id']
+
+    result = dict(changed=False, integration={})
+
+    try:
+        if state == 'present':
+            misplaced = sorted(o for o in TYPE_OPTIONS if params[o] is not None and o not in options_of(kind))
+            if misplaced:
+                module.fail_json(msg="not an option of %s integrations: %s" % (label, ', '.join(misplaced)))
+
+        if integration_id is None and spec['key'] and params[spec['key']] is None:
+            module.fail_json(msg="%s or integration_id is required to say which %s integration is meant" % (spec['key'], label))
+
+        existing = None
+        if integration_id is not None:
+            try:
+                existing, _unused = api.get_idp_sync(kind, integration_id)
+            except NetBirdAPIError as e:
+                if e.status_code != 404:
+                    raise
+            if existing is None and state == 'present':
+                module.fail_json(msg="%s IdP sync integration %s does not exist" % (label, integration_id))
+        else:
+            integrations, _unused = api.list_idp_syncs(kind)
+            matches = find_matches(integrations, kind, params)
+            if len(matches) > 1:
+                module.fail_json(msg=(
+                    "%d %s IdP sync integrations match (ids %s); give integration_id to choose one"
+                    % (len(matches), label, ', '.join(str(i.get('id')) for i in matches))))
+            existing = matches[0] if matches else None
+
+        if state == 'absent':
+            if existing:
+                if not module.check_mode:
+                    api.delete_idp_sync(kind, existing['id'])
+                result.update(changed=True, integration=existing)
+            module.exit_json(**result)
+
+        if existing:
+            for name in IMMUTABLE.get(kind, ()):
+                if params[name] is not None and params[name] != existing.get(name):
+                    module.fail_json(msg=(
+                        "%s of %s IdP sync integration %s is %s and cannot be changed"
+                        % (name, label, existing['id'], existing.get(name))))
+            body = build_update(params, existing)
+            integration = existing
+            if body:
+                if module.check_mode:
+                    integration = dict(existing, **body)
+                else:
+                    integration, _unused = api.update_idp_sync(kind, existing['id'], body)
+                result['changed'] = True
+            if params['regenerate_token']:
+                if not module.check_mode:
+                    integration, _unused = api.regenerate_idp_sync_token(kind, existing['id'])
+                result['changed'] = True
+            result['integration'] = integration
+            module.exit_json(**result)
+
+        missing = [name for name in spec['required'] if not params[name]]
+        if missing:
+            module.fail_json(msg="missing to create the %s IdP sync integration: %s" % (label, ', '.join(missing)))
+        body = build_create(kind, params)
+        if module.check_mode:
+            visible = dict(body)
+            if params['enabled'] is not None:
+                visible['enabled'] = params['enabled']
+            result.update(changed=True, integration=visible)
+            module.exit_json(**result)
+        created, _unused = api.create_idp_sync(kind, body)
+        result.update(changed=True, integration=created)
+        if params['enabled'] is False:
+            # A create takes no enabled value; the integration starts enabled.
+            try:
+                disabled, _unused = api.update_idp_sync(kind, created['id'], {'enabled': False})
+            except NetBirdAPIError as e:
+                module.fail_json(
+                    msg="%s IdP sync integration %s was created but could not be disabled: %s" % (label, created['id'], e),
+                    status_code=e.status_code, response=e.response, **result)
+            # Keep the token: only the create answer carries it in full.
+            result['integration'] = dict(disabled, **dict(
+                (k, created[k]) for k in ('auth_token',) if k in created))
+        module.exit_json(**result)
+
+    except NetBirdAPIError as e:
+        module.fail_json(msg=str(e), status_code=e.status_code, response=e.response)
+
+
+def main():
+    run_module()
+
+
+if __name__ == '__main__':
+    main()

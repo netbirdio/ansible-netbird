@@ -708,6 +708,40 @@ Remove NetBird self-hosted reverse-proxy clusters.
     state: absent
 ```
 
+### netbird_idp_sync
+
+Manage the integrations that sync users and groups from an identity
+provider into NetBird by SCIM (`type: scim`) or Okta SCIM
+(`type: okta_scim`). An integration has no name. It is addressed by
+`integration_id`; otherwise a SCIM integration is found by its `provider`,
+and an Okta SCIM integration must be the only one of its type.
+
+The SCIM token is returned in full only by the task that creates the
+integration or sets `regenerate_token: true`.
+
+NetBird creates an admin service user for every integration. It cannot be
+deleted and stays when the integration is removed.
+
+On a server with the embedded identity provider, `connector_id` is
+required. Never give the connector of the local users: the integration
+would take over users whose email address matches a synced one, the
+administrators included.
+
+```yaml
+- name: Accept SCIM pushes from JumpCloud for the groups starting with netbird-
+  community.ansible_netbird.netbird_idp_sync:
+    api_url: "https://netbird.example.com"
+    api_token: "{{ netbird_token }}"
+    type: scim
+    provider: jumpcloud
+    connector_id: "{{ jumpcloud_connector.identity_provider.id }}"
+    group_prefixes:
+      - netbird-
+    state: present
+  register: scim
+  no_log: true
+```
+
 ### netbird_notification_channel
 
 Manage the channels NetBird sends activity notifications to. A channel has

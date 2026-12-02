@@ -1183,6 +1183,36 @@ class NetBirdAPI:
         """Delete an event-streaming integration."""
         return self.delete(f'{self._event_stream_path()}/{_q(integration_id)}')
 
+    # IdP sync integration operations - /api/integrations/<kind>-idp.
+    _IDP_SYNC_PATHS = {
+        'scim': '/api/integrations/scim-idp',
+        'okta_scim': '/api/integrations/okta-scim-idp',
+    }
+
+    def list_idp_syncs(self, kind):
+        """List the IdP sync integrations of one kind (scim or okta_scim)."""
+        return self.get(self._IDP_SYNC_PATHS[kind])
+
+    def get_idp_sync(self, kind, integration_id):
+        """Get a specific IdP sync integration."""
+        return self.get(f'{self._IDP_SYNC_PATHS[kind]}/{_q(integration_id)}')
+
+    def create_idp_sync(self, kind, data):
+        """Create an IdP sync integration."""
+        return self.post(self._IDP_SYNC_PATHS[kind], data=data)
+
+    def update_idp_sync(self, kind, integration_id, data):
+        """Update an IdP sync integration. Fields left out are kept."""
+        return self.put(f'{self._IDP_SYNC_PATHS[kind]}/{_q(integration_id)}', data=data)
+
+    def delete_idp_sync(self, kind, integration_id):
+        """Delete an IdP sync integration."""
+        return self.delete(f'{self._IDP_SYNC_PATHS[kind]}/{_q(integration_id)}')
+
+    def regenerate_idp_sync_token(self, kind, integration_id):
+        """Replace the SCIM token of a scim or okta_scim integration."""
+        return self.post(f'{self._IDP_SYNC_PATHS[kind]}/{_q(integration_id)}/token')
+
     # Notification channel operations - /api/integrations/notifications.
     def list_notification_event_types(self):
         """Map of the activity event type codes a channel can subscribe to."""

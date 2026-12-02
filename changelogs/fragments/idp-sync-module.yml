@@ -1,0 +1,4 @@
+minor_changes:
+  - netbird_idp_sync - new module that creates, updates and removes the SCIM and Okta SCIM integrations that sync users
+    and groups into NetBird (``/api/integrations/scim-idp``, ``/api/integrations/okta-scim-idp``), and replaces a SCIM
+    token.
