@@ -90,11 +90,11 @@ EXAMPLES = r'''
     provider_id: "{{ bedrock_provider.provider.id }}"
   register: reachable
 
-- name: Register the models NetBird can price
+- name: Set the models of that existing provider to the ones NetBird can price
   community.ansible_netbird.netbird_an_provider:
     api_url: "https://netbird.example.com"
     api_token: "{{ netbird_token }}"
-    name: OpenAI
+    provider_id: "{{ bedrock_provider.provider.id }}"
     models: >-
       {{ reachable.models | selectattr('pricing_known')
          | map('dict2items')
