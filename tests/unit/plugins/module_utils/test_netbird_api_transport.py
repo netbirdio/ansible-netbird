@@ -185,3 +185,34 @@ class TestFailureAfterTheRequestWasSent:
             api.get('/api/users')
         assert caught.value.status_code == 403
         assert not isinstance(caught.value, NetBirdConnectionError)
+
+
+class BrokenBody(io.BytesIO):
+    """The body of an HTTP error answer that cannot be read."""
+
+    def read(self, *args, **kwargs):
+        raise socket.timeout('The read operation timed out')
+
+
+class TestErrorAnswerWhoseBodyCannotBeRead:
+
+    def test_the_status_is_kept_and_the_failure_is_an_api_error(self, monkeypatch):
+        def refuse(*args, **kwargs):
+            raise HTTPError('https://nb.example.com/api/x', 500, 'Internal Server Error', {}, BrokenBody())
+
+        monkeypatch.setattr(netbird_api, 'open_url', refuse)
+        api = NetBirdAPI(FakeModule(), 'https://nb.example.com', 'tok')
+        with pytest.raises(NetBirdAPIError) as caught:
+            api.put('/api/integrations/scim-idp/1', data={'enabled': False})
+        assert caught.value.status_code == 500
+        assert '500' in str(caught.value)
+
+
+class TestAnswerThatIsNeitherJsonNorUtf8:
+
+    def test_a_success_body_is_returned_as_text(self, monkeypatch):
+        monkeypatch.setattr(netbird_api, 'open_url', lambda *a, **kw: FakeResponse(body=b'\xff\xfe not json'))
+        api = NetBirdAPI(FakeModule(), 'https://nb.example.com', 'tok')
+        data, status = api.get('/api/x')
+        assert status == 200
+        assert 'not json' in data

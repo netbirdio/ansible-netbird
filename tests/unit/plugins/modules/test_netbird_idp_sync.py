@@ -891,3 +891,77 @@ class TestConnectionLostAfterTheCreate:
         assert module.fail_kwargs['integration']['id'] == 99
         assert module.fail_kwargs['integration']['auth_token'] == TOKEN
         assert module.fail_kwargs['status_code'] == -1
+
+
+class TestCreateThenDisableThroughTheRealClient:
+    """Only open_url is replaced, so the client's own error handling runs."""
+
+    def drive(self, monkeypatch, put_outcome):
+        import io
+        import json
+
+        from ansible_collections.community.ansible_netbird.plugins.module_utils import netbird_api
+
+        holder = {}
+
+        class Answer:
+            def __init__(self, body):
+                self._body = json.dumps(body).encode()
+
+            def getcode(self):
+                return 200
+
+            def read(self):
+                return self._body
+
+        def fake_open_url(url, method=None, data=None, **kwargs):
+            if method == 'GET':
+                return Answer([])
+            if method == 'POST':
+                return Answer(dict(json.loads(data), id=99, enabled=True, auth_token=TOKEN))
+            return put_outcome(url, io)
+
+        def module_factory(**kwargs):
+            holder['module'] = ValidatedModule(dict(BASE, type='scim', provider='jumpcloud',
+                                                    connector_id='conn-1', enabled=False), False, **kwargs)
+            return holder['module']
+
+        monkeypatch.setattr(netbird_idp_sync, 'AnsibleModule', module_factory)
+        monkeypatch.setattr(netbird_api, 'open_url', fake_open_url)
+        with pytest.raises(_Exit):
+            netbird_idp_sync.main()
+        return holder['module']
+
+    def assert_created_is_reported(self, module):
+        assert module.exit_kwargs is None
+        assert module.fail_kwargs['changed'] is True
+        assert module.fail_kwargs['integration']['id'] == 99
+        assert module.fail_kwargs['integration']['auth_token'] == TOKEN
+        assert 'created' in module.fail_kwargs['msg']
+
+    def test_the_answer_to_the_disable_times_out(self, monkeypatch):
+        import socket
+
+        class Broken:
+            def getcode(self):
+                return 200
+
+            def read(self):
+                raise socket.timeout('The read operation timed out')
+
+        module = self.drive(monkeypatch, lambda url, io: Broken())
+        self.assert_created_is_reported(module)
+
+    def test_the_disable_answers_500_and_its_body_times_out(self, monkeypatch):
+        import socket
+        from urllib.error import HTTPError
+
+        def outcome(url, io):
+            class BrokenBody(io.BytesIO):
+                def read(self, *args, **kwargs):
+                    raise socket.timeout('The read operation timed out')
+            raise HTTPError(url, 500, 'Internal Server Error', {}, BrokenBody())
+
+        module = self.drive(monkeypatch, outcome)
+        self.assert_created_is_reported(module)
+        assert module.fail_kwargs['status_code'] == 500

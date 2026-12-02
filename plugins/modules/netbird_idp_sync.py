@@ -54,6 +54,13 @@ description:
     API does not return these values, so the module cannot check this.
     Give every enabled integration a prefix of its own that no other
     one's begins with.
+  - The same holds between integrations that are enabled together, also
+    with the embedded identity provider and on connectors of their own.
+    When one of two integrations with overlapping group identifier
+    prefixes is disabled or removed, its groups are no longer tied to it,
+    and the next sync of the other removes those that its identity
+    provider does not have. Give integrations whose groups must not
+    affect each other prefixes that do not overlap before the first sync.
   - Groups an integration synced keep their identifiers when it is removed.
     A later integration treats every such group whose identifier starts
     with its own identifier prefix as its own, and removes the ones its

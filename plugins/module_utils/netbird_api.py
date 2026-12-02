@@ -286,7 +286,7 @@ class NetBirdAPI:
                 try:
                     response_data = json.loads(response_body)
                 except (ValueError, json.JSONDecodeError):
-                    response_data = response_body.decode('utf-8') if isinstance(response_body, bytes) else response_body
+                    response_data = response_body.decode('utf-8', 'replace') if isinstance(response_body, bytes) else response_body
             else:
                 response_data = None
 
@@ -294,9 +294,16 @@ class NetBirdAPI:
 
         except HTTPError as e:
             status_code = e.code
-            error_body = e.read()
             error_msg = str(e.reason)
             response_data = None
+            try:
+                error_body = e.read()
+            except (OSError, http.client.HTTPException) as read_error:
+                # The status arrived, its body did not. Keep the status: the
+                # caller still has to learn that the request was refused.
+                error_body = None
+                error_msg = (f"{error_msg} (HTTP {status_code}; the error body could not be read: "
+                             f"{str(read_error) or type(read_error).__name__})")
 
             if error_body:
                 try:
@@ -304,7 +311,7 @@ class NetBirdAPI:
                     if isinstance(response_data, dict):
                         error_msg = response_data.get('message', response_data.get('error', error_msg))
                 except (ValueError, json.JSONDecodeError):
-                    response_data = error_body.decode('utf-8') if isinstance(error_body, bytes) else error_body
+                    response_data = error_body.decode('utf-8', 'replace') if isinstance(error_body, bytes) else error_body
 
             raise NetBirdAPIError(
                 f"API request failed: {error_msg}",
