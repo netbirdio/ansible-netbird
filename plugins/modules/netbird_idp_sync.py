@@ -32,6 +32,12 @@ description:
     to enable one, while another of the same type is enabled.
   - Disabling or removing an integration removes its synced users who
     have never logged in.
+  - A sync matches the users it reads to existing NetBird users by email
+    address, whatever connector they log in through. A matched user gets
+    the name, the groups and the blocked state the identity provider
+    reports. Keep the email addresses of local administrators out of
+    what the identity provider provisions, so that a sync cannot block
+    them or change their groups.
   - This is a NetBird Cloud and Enterprise feature.
 version_added: "1.6.0"
 author:
@@ -78,10 +84,11 @@ options:
         M(community.ansible_netbird.netbird_idp).
       - Required on a server with the embedded identity provider, and
         refused on any other.
-      - Do not give the connector of the local users (C(local)). The
-        integration would take over users on that connector whose email
-        address matches a synced one, the administrators included, and a
-        later sync can block or remove them.
+      - Do not give the connector of the local users (C(local)). An
+        existing user on the integration's connector whose email address
+        matches a synced one comes under the integration, and a later
+        sync can remove that user. On the local connector that includes
+        the administrators.
     type: str
   group_prefixes:
     description:

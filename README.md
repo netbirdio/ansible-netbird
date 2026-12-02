@@ -728,9 +728,14 @@ of its type is enabled. NetBird does not enforce this itself, so do not
 run such tasks for one account at the same time.
 
 On a server with the embedded identity provider, `connector_id` is
-required. Never give the connector of the local users: the integration
-would take over users whose email address matches a synced one, the
-administrators included.
+required. Never give the connector of the local users: existing users on
+the integration's connector whose email address matches a synced one come
+under the integration, and a later sync can remove them.
+
+Whatever the connector, a sync matches users by email address and gives a
+matched user the groups and the blocked state the identity provider
+reports. Keep the email addresses of local administrators out of what the
+identity provider provisions.
 
 ```yaml
 - name: Accept SCIM pushes from JumpCloud for the groups starting with netbird-
