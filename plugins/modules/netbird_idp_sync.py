@@ -34,14 +34,21 @@ description:
   - Disabling or removing an integration removes its synced users who
     have never logged in. The other users and the groups it synced stay
     and are no longer tied to it.
-  - The refusal of a second enabled integration looks only at whether
-    another one is enabled. It does not make replacing an integration by
-    another of the same type safe. NetBird can disable an integration
-    itself without that cleanup, a sync that is running can finish after
-    the integration was disabled, and the first sync of the replacement
-    removes users and groups of its type that are not in its identity
-    provider. Before enabling a replacement, remove the old integration
-    and check which synced users and groups are left.
+  - The refusals look only at which integrations are enabled. They do not
+    make it safe to replace an integration by another of the same type, or
+    by one of the other type on the same connector. NetBird can disable an
+    integration itself without that cleanup, and a sync that is running
+    can finish after the integration was disabled. The first sync of the
+    replacement then removes users and groups of its type that are not in
+    its identity provider, and on a shared connector it takes over users
+    the old integration left and can remove them later. Before enabling a
+    replacement, remove the old integration and check which synced users
+    and groups are left.
+  - Groups an integration synced keep their identifiers when it is removed.
+    A later integration whose O(prefix) or O(connection_name) gives the
+    same identifier prefix treats those groups as its own and removes the
+    ones its identity provider does not have. Do not reuse a prefix or a
+    connection name while such groups are still needed.
   - A sync matches the users it reads to existing NetBird users by email
     address, whatever connector they log in through. A matched user gets
     the name, the groups and the blocked state the identity provider
@@ -145,7 +152,8 @@ options:
         front of the identifiers of the users, and finds the users of the
         integration by it when the integration is disabled or removed.
       - It cannot be set or changed after the integration is created, so
-        choose it before the first sync.
+        choose it before the first sync, and do not reuse the prefix of an
+        earlier integration whose groups are still needed.
       - Required to create a SCIM integration on a server that uses Auth0,
         optional on a server with the embedded identity provider.
       - Only used when the integration is created. The API does not
@@ -156,6 +164,9 @@ options:
       - Name of the Okta connection, for O(type=okta_scim).
       - Required to create an Okta SCIM integration. The API does not
         return it, so it is not compared, and it is ignored on update.
+      - NetBird builds the identifiers of the synced groups from it. Do
+        not reuse the connection name of an earlier integration whose
+        groups are still needed.
       - It is not used to find the integration. Given for an existing
         integration without O(integration_id), the task warns that it
         addresses the only Okta SCIM integration.
@@ -197,12 +208,12 @@ EXAMPLES = r'''
   register: scim
   no_log: true
 
-- name: Replace the SCIM token
+- name: Replace the token of SCIM integration 1
   community.ansible_netbird.netbird_idp_sync:
     api_url: "https://netbird.example.com"
     api_token: "{{ netbird_token }}"
     type: scim
-    integration_id: "{{ scim.integration.id }}"
+    integration_id: 1
     regenerate_token: true
   register: scim
   no_log: true
