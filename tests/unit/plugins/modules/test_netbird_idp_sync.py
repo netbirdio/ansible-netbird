@@ -1576,3 +1576,61 @@ class TestACreateWhoseAnswerNeverCame:
         }, create_error=(400, 'prefix is required'))
         assert module.fail_kwargs['changed'] is False
         assert 'regenerate_token' not in module.fail_kwargs['msg']
+
+
+MASKED = 'nbs_abc' + '*' * 33
+
+
+class TestAMaskedTokenIsNotANewToken:
+
+    @pytest.mark.parametrize('token', [MASKED, '****', 7, ['nbs_x']])
+    def test_a_rotation_answered_with_one_fails_as_changed(self, monkeypatch, token):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'regenerate_token': True,
+        }, stored={'scim': [SCIM]}, answers={'token': dict(SCIM, auth_token=token)})
+        assert module.exit_kwargs is None
+        assert module.fail_kwargs['changed'] is True
+        assert 'regenerate_token' in module.fail_kwargs['msg']
+
+    @pytest.mark.parametrize('token', [MASKED, 7])
+    def test_a_create_answered_with_one_fails_as_changed_and_is_still_disabled(self, monkeypatch, token):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1', 'enabled': False,
+        }, answers={'create': {'id': 99, 'enabled': True, 'provider': 'jumpcloud', 'auth_token': token}})
+        assert [w[0] for w in writes] == ['POST', 'PUT']
+        assert module.exit_kwargs is None
+        assert module.fail_kwargs['changed'] is True
+        assert module.fail_kwargs['integration']['id'] == 99
+        assert 'regenerate_token' in module.fail_kwargs['msg']
+
+    def test_a_whole_token_is_accepted(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'regenerate_token': True,
+        }, stored={'scim': [SCIM]})
+        assert module.fail_kwargs is None
+        assert module.exit_kwargs['integration']['auth_token'] == NEW_TOKEN
+
+
+class TestTheReadBackTrustsOnlyRowsItCanCompare:
+
+    @pytest.mark.parametrize('rows', [
+        [{'id': [1], 'enabled': True, 'provider': 'jumpcloud'}],
+        [{'id': 2}],
+        [{'id': 2, 'enabled': 'yes', 'provider': 'jumpcloud'}],
+    ])
+    def test_a_malformed_list_leaves_a_failed_removal_unknown(self, monkeypatch, rows):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'integration_id': 1, 'state': 'absent',
+        }, stored={'scim': [SCIM]}, delete_error=(500, 'boom'),
+            reads={PATHS['scim']: rows})
+        assert module.fail_kwargs['changed'] is True
+        assert 'was removed' not in module.fail_kwargs['msg']
+        assert 'may have been removed' in module.fail_kwargs['msg']
+
+    @pytest.mark.parametrize('bad_id', [[1], {'x': 1}, True, 1.5])
+    def test_a_row_with_an_id_that_is_no_id_is_incomplete(self, monkeypatch, bad_id):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1',
+        }, reads={PATHS['scim']: [{'id': bad_id, 'enabled': False, 'provider': 'okta'}]})
+        assert writes == []
+        assert module.exit_kwargs is None

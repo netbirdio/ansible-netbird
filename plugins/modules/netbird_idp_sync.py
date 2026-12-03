@@ -144,6 +144,10 @@ options:
         each integration would take over the other's users. The module
         refuses to create or enable an integration on a connector that an
         enabled integration of the other type uses.
+      - The same holds for the Google Workspace and Azure AD syncs that
+        NetBird also has. This module does not manage them and does not
+        look at them, so give an integration a connector that none of
+        those uses either.
       - Do not give the connector of the local users (C(local)). An
         existing user on the integration's connector whose email address
         matches a synced one comes under the integration, and a later
@@ -214,6 +218,14 @@ notes:
     connector. NetBird does not enforce either rule itself, so tasks that
     run at the same time against one account can all pass the checks and
     leave two such integrations enabled.
+  - These checks rest on what the API lists. NetBird Enterprise 0.84.0
+    answers with an empty list when its own query for the integrations
+    fails, which the module cannot tell from an account without any. In
+    that moment a create or an enabling is not stopped by an integration
+    that is already enabled, and a lookup by id that failed looks like an
+    integration that does not exist. After a create or an enabling,
+    confirm in the dashboard that only one integration of the type is
+    enabled.
   - NetBird saves an integration whole on every change. An update or a
     token replacement that runs at the same time as another write can put
     back the enabled state it read, and enable again an integration that
@@ -359,6 +371,22 @@ def options_of(kind):
     return set(KINDS[kind]['create_only'])
 
 
+def is_id(value):
+    """Whether a value can be compared with an integration id."""
+    if isinstance(value, bool):
+        return False
+    return (isinstance(value, int) and value > 0) or (isinstance(value, str) and bool(value))
+
+
+def whole_token(value):
+    """Whether a value is a token that can be used: the API masks the ones it only shows."""
+    return isinstance(value, str) and bool(value) and '*' not in value
+
+
+# What an answer must carry for the task to report it.
+ANSWER_CHECKS = {'id': is_id, 'auth_token': whole_token}
+
+
 def complete(row, kind):
     """Whether a row of the API says enough to decide a write on.
 
@@ -366,7 +394,7 @@ def complete(row, kind):
     integration is found by its ``provider``. A row without them would pass
     for one that is disabled or for another provider's.
     """
-    if not isinstance(row, dict) or not row.get('id') or not isinstance(row.get('enabled'), bool):
+    if not isinstance(row, dict) or not is_id(row.get('id')) or not isinstance(row.get('enabled'), bool):
         return False
     key = KINDS[kind]['key']
     return key is None or (isinstance(row.get(key), str) and bool(row[key]))
@@ -576,7 +604,7 @@ def run_module():
             The write went through, so an answer that lacks it fails the task
             as changed and with what is known of the integration so far.
             """
-            if isinstance(answer, dict) and all(answer.get(name) for name in needs):
+            if isinstance(answer, dict) and all(ANSWER_CHECKS[name](answer.get(name)) for name in needs):
                 return answer
             result['changed'] = True
             if isinstance(answer, dict):
@@ -590,7 +618,7 @@ def run_module():
                     if known.get(name) and (name == 'auth_token' or not answer.get(name)):
                         result['integration'][name] = known[name]
             module.fail_json(msg=(
-                "%s, but the API answered without %s, so the task cannot report the result. "
+                "%s, but the API answered without a usable %s, so the task cannot report the result. "
                 "Read the integration with a task that changes nothing%s"
                 % (done, ' and '.join(needs), (
                     "; a task with regenerate_token gives it a new token" if 'auth_token' in needs else ''))),
@@ -641,7 +669,7 @@ def run_module():
                 rows, _unused = api.list_idp_syncs(kind)
             except NetBirdAPIError:
                 return None
-            if not isinstance(rows, list) or not all(isinstance(r, dict) and r.get('id') for r in rows):
+            if not isinstance(rows, list) or not all(complete(r, kind) for r in rows):
                 return None
             return None if any(str(r['id']) == str(removed_id) for r in rows) else True
 
@@ -742,7 +770,7 @@ def run_module():
         # Without its token a new integration cannot be set up at the
         # provider. That is reported last: the integration starts enabled,
         # and a task that wants it disabled must not leave it running.
-        tokenless = not created.get('auth_token')
+        tokenless = not whole_token(created.get('auth_token'))
         if params['enabled'] is False:
             # A create takes no enabled value; the integration starts enabled.
             try:
@@ -762,7 +790,7 @@ def run_module():
                 (k, created[k]) for k in ('auth_token',) if created.get(k)))
         if tokenless:
             module.fail_json(msg=(
-                "%s IdP sync integration %s was created%s, but the API answered without auth_token. "
+                "%s IdP sync integration %s was created%s, but the API answered without a usable auth_token. "
                 "A task with regenerate_token gives it a new token"
                 % (label, created['id'], ' and disabled' if params['enabled'] is False else '')), **result)
         module.exit_json(**result)
