@@ -10,10 +10,16 @@ __metaclass__ = type
 import http.client
 import json
 import ssl
+import zlib
 from ansible.module_utils.urls import open_url
 from ansible.module_utils.basic import env_fallback
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, quote
+
+# What reading a response body can raise once the request has been sent: a
+# timeout or a dropped connection (OSError, which covers a TLS failure too),
+# a short answer, and a compressed answer that is cut off or damaged.
+_BODY_READ_ERRORS = (OSError, http.client.HTTPException, EOFError, zlib.error)
 
 
 def extract_ids(items):
@@ -280,7 +286,18 @@ class NetBirdAPI:
                     status_code=status_code,
                     response=None,
                 )
-            response_body = response.read()
+            try:
+                response_body = response.read()
+            except _BODY_READ_ERRORS as e:
+                # The server answered, so it took the request. Say so, whatever
+                # broke the read: a caller that made an earlier change in the
+                # same task has to be able to report it.
+                raise NetBirdConnectionError(
+                    f"Connection to the API was lost while the answer to {method} {endpoint} was read "
+                    f"(HTTP {status_code}): {str(e) or type(e).__name__}. The request may have been applied",
+                    status_code=-1,
+                    response=None,
+                ) from e
 
             if response_body:
                 try:
@@ -298,7 +315,7 @@ class NetBirdAPI:
             response_data = None
             try:
                 error_body = e.read()
-            except (OSError, http.client.HTTPException) as read_error:
+            except _BODY_READ_ERRORS as read_error:
                 # The status arrived, its body did not. Keep the status: the
                 # caller still has to learn that the request was refused.
                 error_body = None

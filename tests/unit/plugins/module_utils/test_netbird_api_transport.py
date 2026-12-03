@@ -18,6 +18,8 @@ __metaclass__ = type
 import http.client
 import io
 import socket
+import ssl
+import zlib
 from urllib.error import HTTPError
 
 import pytest
@@ -156,6 +158,9 @@ class TestFailureAfterTheRequestWasSent:
         ConnectionResetError(54, 'Connection reset by peer'),
         http.client.IncompleteRead(b'{"id": 1'),
         http.client.RemoteDisconnected('Remote end closed connection without response'),
+        EOFError('Compressed file ended before the end-of-stream marker was reached'),
+        zlib.error('Error -3 while decompressing data: invalid block type'),
+        ssl.SSLEOFError(8, 'EOF occurred in violation of protocol'),
     ])
     def test_a_failed_read_is_a_connection_error(self, monkeypatch, error):
         monkeypatch.setattr(netbird_api, 'open_url', lambda *a, **kw: BrokenResponse(error))
@@ -165,6 +170,16 @@ class TestFailureAfterTheRequestWasSent:
         assert isinstance(caught.value, NetBirdAPIError)
         assert caught.value.status_code == -1
         assert 'may have been applied' in str(caught.value)
+
+    def test_a_tls_failure_while_opening_is_still_a_tls_error(self, monkeypatch):
+        def refuse(*args, **kwargs):
+            raise ssl.SSLCertVerificationError(1, 'certificate verify failed')
+
+        monkeypatch.setattr(netbird_api, 'open_url', refuse)
+        api = NetBirdAPI(FakeModule(), 'https://nb.example.com', 'tok')
+        with pytest.raises(netbird_api.NetBirdSSLError) as caught:
+            api.get('/api/users')
+        assert 'may have been applied' not in str(caught.value)
 
     def test_a_timeout_while_opening_is_a_connection_error_too(self, monkeypatch):
         def refuse(*args, **kwargs):
@@ -190,15 +205,22 @@ class TestFailureAfterTheRequestWasSent:
 class BrokenBody(io.BytesIO):
     """The body of an HTTP error answer that cannot be read."""
 
+    error = socket.timeout('The read operation timed out')
+
     def read(self, *args, **kwargs):
-        raise socket.timeout('The read operation timed out')
+        raise self.error
+
+
+class TruncatedBody(BrokenBody):
+    error = EOFError('Compressed file ended before the end-of-stream marker was reached')
 
 
 class TestErrorAnswerWhoseBodyCannotBeRead:
 
-    def test_the_status_is_kept_and_the_failure_is_an_api_error(self, monkeypatch):
+    @pytest.mark.parametrize('body', [BrokenBody, TruncatedBody])
+    def test_the_status_is_kept_and_the_failure_is_an_api_error(self, monkeypatch, body):
         def refuse(*args, **kwargs):
-            raise HTTPError('https://nb.example.com/api/x', 500, 'Internal Server Error', {}, BrokenBody())
+            raise HTTPError('https://nb.example.com/api/x', 500, 'Internal Server Error', {}, body())
 
         monkeypatch.setattr(netbird_api, 'open_url', refuse)
         api = NetBirdAPI(FakeModule(), 'https://nb.example.com', 'tok')

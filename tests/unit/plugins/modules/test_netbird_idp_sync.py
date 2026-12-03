@@ -98,7 +98,7 @@ def shown(item, plain_token=False):
 
 
 def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=None,
-               token_only=False, token_error=None, no_api=False):
+               token_only=False, token_error=None, no_api=False, answers=None):
     """Drive netbird_idp_sync.main().
 
     ``stored`` maps a kind to the integrations the fake server holds. Returns
@@ -108,7 +108,10 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
     ``token_error`` the same for token replacement. ``token_only`` makes the
     token call answer with the token alone, as the API reference describes.
     ``no_api`` is a server that does not have these endpoints at all.
+    ``answers`` maps ``create``, ``update`` or ``token`` to what the server
+    answers that write with, after applying it, in place of the integration.
     """
+    answers = answers or {}
     stored = dict((kind, copy.deepcopy(list((stored or {}).get(kind, [])))) for kind in PATHS)
     by_path = dict((path, kind) for kind, path in PATHS.items())
     writes = []
@@ -146,6 +149,8 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
             created['auth_token'] = TOKEN
             created.pop('connection_name', None)
             stored[kind].append(created)
+            if 'create' in answers:
+                return answers['create'], 200
             return shown(created, plain_token=True), 200
         parts = endpoint.split('/')
         if parts[-1] == 'token':
@@ -156,6 +161,8 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
             if token_error:
                 raise NetBirdAPIError(token_error[1], status_code=token_error[0])
             item['auth_token'] = NEW_TOKEN
+            if 'token' in answers:
+                return answers['token'], 200
             if token_only:
                 return {'auth_token': NEW_TOKEN}, 200
             return shown(item, plain_token=True), 200
@@ -168,6 +175,8 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
             if put_error:
                 raise NetBirdAPIError(put_error[1], status_code=put_error[0])
             item.update(copy.deepcopy(data))
+            if 'update' in answers:
+                return answers['update'], 200
             return shown(item), 200
         assert method == 'DELETE', method
         stored[kind].remove(item)
@@ -952,6 +961,18 @@ class TestCreateThenDisableThroughTheRealClient:
         module = self.drive(monkeypatch, lambda url, io: Broken())
         self.assert_created_is_reported(module)
 
+    def test_the_answer_to_the_disable_is_a_compressed_body_cut_short(self, monkeypatch):
+        class Truncated:
+            def getcode(self):
+                return 200
+
+            def read(self):
+                raise EOFError('Compressed file ended before the end-of-stream marker was reached')
+
+        module = self.drive(monkeypatch, lambda url, io: Truncated())
+        self.assert_created_is_reported(module)
+        assert 'may have been applied' in module.fail_kwargs['msg']
+
     def test_the_disable_answers_500_and_its_body_times_out(self, monkeypatch):
         import socket
         from urllib.error import HTTPError
@@ -965,3 +986,60 @@ class TestCreateThenDisableThroughTheRealClient:
         module = self.drive(monkeypatch, outcome)
         self.assert_created_is_reported(module)
         assert module.fail_kwargs['status_code'] == 500
+
+
+UNUSABLE = [None, '', 'ok', [], {}]
+
+
+class TestAWriteAnsweredWithoutTheIntegration:
+    """The server took the write; its answer does not say what it holds now."""
+
+    @pytest.mark.parametrize('answer', UNUSABLE + [{'auth_token': ''}, {'auth_token': None}, {'id': 7}])
+    def test_a_token_answer_without_a_token_fails_and_says_it_may_be_replaced(self, monkeypatch, answer):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'regenerate_token': True,
+        }, stored={'scim': [SCIM]}, answers={'token': answer})
+        assert module.exit_kwargs is None
+        assert module.fail_kwargs['changed'] is True
+        assert module.fail_kwargs['integration']['id'] == SCIM['id']
+        assert 'token' in module.fail_kwargs['msg']
+        assert 'regenerate_token' in module.fail_kwargs['msg']
+
+    @pytest.mark.parametrize('answer', UNUSABLE)
+    def test_after_an_update_the_token_failure_keeps_the_update(self, monkeypatch, answer):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'enabled': False, 'regenerate_token': True,
+        }, stored={'scim': [SCIM]}, answers={'token': answer})
+        assert module.fail_kwargs['changed'] is True
+        assert module.fail_kwargs['integration']['enabled'] is False
+
+    @pytest.mark.parametrize('answer', UNUSABLE)
+    def test_a_disable_answer_without_the_integration_keeps_the_created_one(self, monkeypatch, answer):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1', 'enabled': False,
+        }, answers={'update': answer})
+        assert module.exit_kwargs is None
+        assert module.fail_kwargs['changed'] is True
+        assert module.fail_kwargs['integration']['id'] == 99
+        assert module.fail_kwargs['integration']['auth_token'] == TOKEN
+        assert 'created' in module.fail_kwargs['msg']
+
+    @pytest.mark.parametrize('answer', UNUSABLE)
+    def test_an_update_answer_without_the_integration_fails_as_changed(self, monkeypatch, answer):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'enabled': False,
+        }, stored={'scim': [SCIM]}, answers={'update': answer})
+        assert module.exit_kwargs is None
+        assert module.fail_kwargs['changed'] is True
+        assert module.fail_kwargs['integration']['id'] == SCIM['id']
+        assert stored['scim'][0]['enabled'] is False
+
+    @pytest.mark.parametrize('answer', UNUSABLE + [{'auth_token': TOKEN}])
+    def test_a_create_answer_without_the_integration_fails_as_changed(self, monkeypatch, answer):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1', 'enabled': False,
+        }, answers={'create': answer})
+        assert module.exit_kwargs is None
+        assert module.fail_kwargs['changed'] is True
+        assert 'created' in module.fail_kwargs['msg']
+        assert [w[0] for w in writes] == ['POST']

@@ -70,7 +70,11 @@ description:
     a O(prefix) or O(connection_name) that an earlier one's begins with
     while those groups are still needed.
   - A sync matches the users it reads to existing NetBird users by email
-    address, whatever connector they log in through. A matched user gets
+    address, whatever connector they log in through. The only users it
+    leaves out are those an integration of another type manages (an Okta
+    SCIM integration does not match the users of a SCIM one). Local users,
+    users who log in through another connector and users of another
+    integration of the same type are all matched. A matched user gets
     the name, the groups and the blocked state the identity provider
     reports. Keep the email addresses of local administrators out of
     what the identity provider provisions, so that a sync cannot block
@@ -478,6 +482,22 @@ def run_module():
                         "and could remove the other's users. Use a connector of its own"
                         % (action, KINDS[other_kind]['label'], ', '.join(str(i.get('id')) for i in sharing), connector)))
 
+        def answered(answer, done, needs=('id',)):
+            """The integration a write was answered with.
+
+            The write went through, so an answer that lacks it fails the task
+            as changed and with what is known of the integration so far.
+            """
+            if isinstance(answer, dict) and all(answer.get(name) for name in needs):
+                return answer
+            result['changed'] = True
+            module.fail_json(msg=(
+                "%s, but the API answered without %s, so the task cannot report the result. "
+                "Read the integration with a task that changes nothing%s"
+                % (done, ' or '.join(needs), (
+                    "; if the new token is needed, run regenerate_token again" if 'auth_token' in needs else ''))),
+                **result)
+
         if state == 'absent':
             if existing:
                 if not module.check_mode:
@@ -495,7 +515,10 @@ def run_module():
                 if module.check_mode:
                     integration = dict(existing, **body)
                 else:
-                    integration, _unused = api.update_idp_sync(kind, existing['id'], body)
+                    answer, _unused = api.update_idp_sync(kind, existing['id'], body)
+                    # What a failure reports: the update was accepted.
+                    result['integration'] = dict(existing, **body)
+                    integration = answered(answer, "%s IdP sync integration %s was updated" % (label, existing['id']))
                 result['changed'] = True
             result['integration'] = integration
             if params['regenerate_token']:
@@ -509,7 +532,10 @@ def run_module():
                                 ' (the integration was updated)' if result['changed'] else '', e),
                             status_code=e.status_code, response=e.response, **result)
                     # Servers answer with the whole integration or with the token alone.
-                    result['integration'] = dict(integration, **(answer or {}))
+                    answer = answered(
+                        answer, "the token of %s IdP sync integration %s was replaced" % (label, existing['id']),
+                        needs=('auth_token',))
+                    result['integration'] = dict(integration, **answer)
                 result['changed'] = True
             module.exit_json(**result)
 
@@ -529,7 +555,8 @@ def run_module():
             visible['enabled'] = params['enabled'] is not False
             result.update(changed=True, integration=visible)
             module.exit_json(**result)
-        created, _unused = api.create_idp_sync(kind, body)
+        answer, _unused = api.create_idp_sync(kind, body)
+        created = answered(answer, "a %s IdP sync integration was created" % label)
         result.update(changed=True, integration=created)
         if params['enabled'] is False:
             # A create takes no enabled value; the integration starts enabled.
@@ -539,6 +566,8 @@ def run_module():
                 module.fail_json(
                     msg="%s IdP sync integration %s was created but could not be disabled: %s" % (label, created['id'], e),
                     status_code=e.status_code, response=e.response, **result)
+            disabled = answered(disabled, "%s IdP sync integration %s was created and its disabling was accepted" % (
+                label, created['id']))
             # Keep the token: only the create answer carries it in full.
             result['integration'] = dict(disabled, **dict(
                 (k, created[k]) for k in ('auth_token',) if k in created))
