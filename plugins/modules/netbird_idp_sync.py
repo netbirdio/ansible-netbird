@@ -524,8 +524,10 @@ def run_module():
                 # mask it.
                 known = result['integration']
                 result['integration'] = dict(known, **answer)
-                if known.get('auth_token'):
-                    result['integration']['auth_token'] = known['auth_token']
+                # Nor is the id given up for an answer that has none.
+                for name in ('auth_token', 'id'):
+                    if known.get(name) and (name == 'auth_token' or not answer.get(name)):
+                        result['integration'][name] = known[name]
             module.fail_json(msg=(
                 "%s, but the API answered without %s, so the task cannot report the result. "
                 "Read the integration with a task that changes nothing%s"

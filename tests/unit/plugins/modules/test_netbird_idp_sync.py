@@ -1251,3 +1251,11 @@ class TestATokenAnswerLostSaysWhatWasDone:
         }, stored={'scim': [SCIM]}, lost='TOKEN')
         assert 'was updated' in module.fail_kwargs['msg']
         assert module.fail_kwargs['integration']['enabled'] is False
+
+    def test_a_disable_answer_with_an_empty_id_keeps_the_known_id(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1', 'enabled': False,
+        }, answers={'update': {'id': None, 'enabled': False}})
+        assert module.fail_kwargs['integration']['id'] == 99
+        assert module.fail_kwargs['integration']['enabled'] is False
+        assert module.fail_kwargs['integration']['auth_token'] == TOKEN
