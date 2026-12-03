@@ -615,7 +615,7 @@ def run_module():
                 result['integration'] = dict(known, **answer)
                 # Nor is the id given up for an answer that has none.
                 for name in ('auth_token', 'id'):
-                    if known.get(name) and (name == 'auth_token' or not answer.get(name)):
+                    if known.get(name) and (name == 'auth_token' or not is_id(answer.get(name))):
                         result['integration'][name] = known[name]
             module.fail_json(msg=(
                 "%s, but the API answered without a usable %s, so the task cannot report the result. "

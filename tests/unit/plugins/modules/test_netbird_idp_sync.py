@@ -1634,3 +1634,16 @@ class TestTheReadBackTrustsOnlyRowsItCanCompare:
         }, reads={PATHS['scim']: [{'id': bad_id, 'enabled': False, 'provider': 'okta'}]})
         assert writes == []
         assert module.exit_kwargs is None
+
+
+class TestAFailureResultKeepsAnIdItCanTrust:
+
+    @pytest.mark.parametrize('bad_id', [True, [5], {'a': 1}, 1.5, 0, ''])
+    def test_a_malformed_id_in_a_rejected_answer_does_not_replace_it(self, monkeypatch, bad_id):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1', 'enabled': False,
+        }, answers={'update': {'id': bad_id, 'enabled': False}})
+        assert module.exit_kwargs is None
+        assert module.fail_kwargs['integration']['id'] == 99
+        assert module.fail_kwargs['integration']['enabled'] is False
+        assert module.fail_kwargs['integration']['auth_token'] == TOKEN
