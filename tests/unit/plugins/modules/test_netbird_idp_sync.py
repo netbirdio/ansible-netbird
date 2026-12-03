@@ -1647,3 +1647,22 @@ class TestAFailureResultKeepsAnIdItCanTrust:
         assert module.fail_kwargs['integration']['id'] == 99
         assert module.fail_kwargs['integration']['enabled'] is False
         assert module.fail_kwargs['integration']['auth_token'] == TOKEN
+
+
+class TestATokenMustBeUsableAsACredential:
+
+    @pytest.mark.parametrize('token', ['   ', '\t', 'nbs_abc def', 'nbs_abc\n', ' nbs_abc', 'nbs_\x00abc'])
+    def test_a_rotation_answered_with_blanks_or_control_characters_fails(self, monkeypatch, token):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'regenerate_token': True,
+        }, stored={'scim': [SCIM]}, answers={'token': dict(SCIM, auth_token=token)})
+        assert module.exit_kwargs is None
+        assert module.fail_kwargs['changed'] is True
+        assert 'regenerate_token' in module.fail_kwargs['msg']
+
+    def test_a_create_answered_with_a_blank_token_fails_after_the_disable(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1', 'enabled': False,
+        }, answers={'create': {'id': 99, 'enabled': True, 'provider': 'jumpcloud', 'auth_token': '  '}})
+        assert [w[0] for w in writes] == ['POST', 'PUT']
+        assert module.fail_kwargs['changed'] is True

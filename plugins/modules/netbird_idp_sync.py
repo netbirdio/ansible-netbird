@@ -380,7 +380,10 @@ def is_id(value):
 
 def whole_token(value):
     """Whether a value is a token that can be used: the API masks the ones it only shows."""
-    return isinstance(value, str) and bool(value) and '*' not in value
+    if not isinstance(value, str) or not value or '*' in value:
+        return False
+    # Nor can blanks or control characters be part of a bearer token.
+    return all(c.isprintable() and not c.isspace() for c in value)
 
 
 # What an answer must carry for the task to report it.
