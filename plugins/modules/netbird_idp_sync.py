@@ -491,18 +491,32 @@ def run_module():
             if isinstance(answer, dict) and all(answer.get(name) for name in needs):
                 return answer
             result['changed'] = True
+            if isinstance(answer, dict):
+                # Keep what the answer does say, a token above all, without
+                # letting it replace what an earlier answer said.
+                result['integration'] = dict(answer, **result['integration'])
             module.fail_json(msg=(
                 "%s, but the API answered without %s, so the task cannot report the result. "
                 "Read the integration with a task that changes nothing%s"
-                % (done, ' or '.join(needs), (
-                    "; if the new token is needed, run regenerate_token again" if 'auth_token' in needs else ''))),
+                % (done, ' and '.join(needs), (
+                    "; a task with regenerate_token gives it a new token" if 'auth_token' in needs else ''))),
                 **result)
+
+        def write(call, *args):
+            """Send a write. If its answer is lost, the task counts as changed."""
+            try:
+                return call(kind, *args)[0]
+            except NetBirdAPIError as e:
+                if getattr(e, 'maybe_applied', False):
+                    result['changed'] = True
+                raise
 
         if state == 'absent':
             if existing:
+                result['integration'] = existing
                 if not module.check_mode:
-                    api.delete_idp_sync(kind, existing['id'])
-                result.update(changed=True, integration=existing)
+                    write(api.delete_idp_sync, existing['id'])
+                result['changed'] = True
             module.exit_json(**result)
 
         if existing:
@@ -515,7 +529,8 @@ def run_module():
                 if module.check_mode:
                     integration = dict(existing, **body)
                 else:
-                    answer, _unused = api.update_idp_sync(kind, existing['id'], body)
+                    result['integration'] = existing
+                    answer = write(api.update_idp_sync, existing['id'], body)
                     # What a failure reports: the update was accepted.
                     result['integration'] = dict(existing, **body)
                     integration = answered(answer, "%s IdP sync integration %s was updated" % (label, existing['id']))
@@ -524,7 +539,7 @@ def run_module():
             if params['regenerate_token']:
                 if not module.check_mode:
                     try:
-                        answer, _unused = api.regenerate_idp_sync_token(kind, existing['id'])
+                        answer = write(api.regenerate_idp_sync_token, existing['id'])
                     except NetBirdAPIError as e:
                         module.fail_json(
                             msg="the token of %s IdP sync integration %s could not be replaced%s: %s" % (
@@ -555,13 +570,14 @@ def run_module():
             visible['enabled'] = params['enabled'] is not False
             result.update(changed=True, integration=visible)
             module.exit_json(**result)
-        answer, _unused = api.create_idp_sync(kind, body)
-        created = answered(answer, "a %s IdP sync integration was created" % label)
+        answer = write(api.create_idp_sync, body)
+        # Without its token a new integration cannot be set up at the provider.
+        created = answered(answer, "a %s IdP sync integration was created" % label, needs=('id', 'auth_token'))
         result.update(changed=True, integration=created)
         if params['enabled'] is False:
             # A create takes no enabled value; the integration starts enabled.
             try:
-                disabled, _unused = api.update_idp_sync(kind, created['id'], {'enabled': False})
+                disabled = write(api.update_idp_sync, created['id'], {'enabled': False})
             except NetBirdAPIError as e:
                 module.fail_json(
                     msg="%s IdP sync integration %s was created but could not be disabled: %s" % (label, created['id'], e),
@@ -574,7 +590,7 @@ def run_module():
         module.exit_json(**result)
 
     except NetBirdAPIError as e:
-        module.fail_json(msg=str(e), status_code=e.status_code, response=e.response)
+        module.fail_json(msg=str(e), status_code=e.status_code, response=e.response, **result)
 
 
 def main():

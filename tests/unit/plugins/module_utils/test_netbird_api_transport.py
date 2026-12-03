@@ -20,7 +20,7 @@ import io
 import socket
 import ssl
 import zlib
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 import pytest
 
@@ -170,6 +170,7 @@ class TestFailureAfterTheRequestWasSent:
         assert isinstance(caught.value, NetBirdAPIError)
         assert caught.value.status_code == -1
         assert 'may have been applied' in str(caught.value)
+        assert caught.value.maybe_applied is True
 
     def test_a_tls_failure_while_opening_is_still_a_tls_error(self, monkeypatch):
         def refuse(*args, **kwargs):
@@ -189,6 +190,16 @@ class TestFailureAfterTheRequestWasSent:
         api = NetBirdAPI(FakeModule(), 'https://nb.example.com', 'tok')
         with pytest.raises(NetBirdConnectionError):
             api.get('/api/users')
+
+    def test_a_connection_that_was_never_made_cannot_have_applied_anything(self, monkeypatch):
+        def refuse(*args, **kwargs):
+            raise URLError('Connection refused')
+
+        monkeypatch.setattr(netbird_api, 'open_url', refuse)
+        api = NetBirdAPI(FakeModule(), 'https://nb.example.com', 'tok')
+        with pytest.raises(NetBirdConnectionError) as caught:
+            api.put('/api/integrations/scim-idp/1', data={'enabled': False})
+        assert caught.value.maybe_applied is False
 
     def test_an_http_error_is_still_an_api_error_with_its_status(self, monkeypatch):
         def refuse(*args, **kwargs):

@@ -201,7 +201,11 @@ class NetBirdConnectionError(NetBirdAPIError):
     Subclasses NetBirdAPIError so existing ``except NetBirdAPIError`` blocks
     keep working; callers that need to distinguish a transient transport
     failure from a real API error can catch this directly.
+
+    ``maybe_applied`` is true when the failure came after the request was
+    sent, so the server may have carried it out.
     """
+    maybe_applied = False
 
 
 class NetBirdSSLError(NetBirdAPIError):
@@ -292,12 +296,14 @@ class NetBirdAPI:
                 # The server answered, so it took the request. Say so, whatever
                 # broke the read: a caller that made an earlier change in the
                 # same task has to be able to report it.
-                raise NetBirdConnectionError(
+                lost = NetBirdConnectionError(
                     f"Connection to the API was lost while the answer to {method} {endpoint} was read "
                     f"(HTTP {status_code}): {str(e) or type(e).__name__}. The request may have been applied",
                     status_code=-1,
                     response=None,
-                ) from e
+                )
+                lost.maybe_applied = True
+                raise lost from e
 
             if response_body:
                 try:
@@ -360,12 +366,14 @@ class NetBirdAPI:
             # is read. Unlike URLError this can come after the server took
             # the request, so the caller must be able to report what the
             # task had already changed.
-            raise NetBirdConnectionError(
+            lost = NetBirdConnectionError(
                 f"Connection to the API was lost during {method} {endpoint}: {str(e) or type(e).__name__}. "
                 f"The request may have been applied",
                 status_code=-1,
                 response=None,
-            ) from e
+            )
+            lost.maybe_applied = True
+            raise lost from e
 
     def get(self, endpoint, params=None):
         """Make a GET request."""

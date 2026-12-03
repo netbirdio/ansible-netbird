@@ -32,6 +32,7 @@ from ansible.module_utils.common.arg_spec import ArgumentSpecValidator
 from ansible_collections.community.ansible_netbird.plugins.module_utils.netbird_api import (
     NetBirdAPI,
     NetBirdAPIError,
+    NetBirdConnectionError,
 )
 from ansible_collections.community.ansible_netbird.plugins.modules import netbird_idp_sync
 
@@ -98,7 +99,7 @@ def shown(item, plain_token=False):
 
 
 def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=None,
-               token_only=False, token_error=None, no_api=False, answers=None):
+               token_only=False, token_error=None, no_api=False, answers=None, lost=None):
     """Drive netbird_idp_sync.main().
 
     ``stored`` maps a kind to the integrations the fake server holds. Returns
@@ -110,8 +111,18 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
     ``no_api`` is a server that does not have these endpoints at all.
     ``answers`` maps ``create``, ``update`` or ``token`` to what the server
     answers that write with, after applying it, in place of the integration.
+    ``lost`` names a method (``PUT``, ``POST``, ``DELETE``) whose answer is
+    lost on the way back, after the server applied the request.
     """
     answers = answers or {}
+
+    def maybe_lost(method, endpoint):
+        if method == lost:
+            error = NetBirdConnectionError('Connection to the API was lost. The request may have been applied',
+                                           status_code=-1)
+            error.maybe_applied = True
+            raise error
+
     stored = dict((kind, copy.deepcopy(list((stored or {}).get(kind, [])))) for kind in PATHS)
     by_path = dict((path, kind) for kind, path in PATHS.items())
     writes = []
@@ -149,6 +160,7 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
             created['auth_token'] = TOKEN
             created.pop('connection_name', None)
             stored[kind].append(created)
+            maybe_lost(method, endpoint)
             if 'create' in answers:
                 return answers['create'], 200
             return shown(created, plain_token=True), 200
@@ -175,11 +187,13 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
             if put_error:
                 raise NetBirdAPIError(put_error[1], status_code=put_error[0])
             item.update(copy.deepcopy(data))
+            maybe_lost(method, endpoint)
             if 'update' in answers:
                 return answers['update'], 200
             return shown(item), 200
         assert method == 'DELETE', method
         stored[kind].remove(item)
+        maybe_lost(method, endpoint)
         return {}, 200
 
     monkeypatch.setattr(netbird_idp_sync, 'AnsibleModule', module_factory)
@@ -1043,3 +1057,60 @@ class TestAWriteAnsweredWithoutTheIntegration:
         assert module.fail_kwargs['changed'] is True
         assert 'created' in module.fail_kwargs['msg']
         assert [w[0] for w in writes] == ['POST']
+
+    def test_a_create_answer_with_only_the_token_keeps_the_token(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1',
+        }, answers={'create': {'auth_token': TOKEN}})
+        assert module.fail_kwargs['changed'] is True
+        assert module.fail_kwargs['integration']['auth_token'] == TOKEN
+
+    def test_a_create_answer_without_the_token_fails_and_keeps_the_id(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1',
+        }, answers={'create': {'id': 99, 'enabled': True}})
+        assert module.exit_kwargs is None
+        assert module.fail_kwargs['changed'] is True
+        assert module.fail_kwargs['integration']['id'] == 99
+        assert 'regenerate_token' in module.fail_kwargs['msg']
+
+    def test_a_masked_token_in_a_bad_disable_answer_does_not_replace_the_real_one(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1', 'enabled': False,
+        }, answers={'update': {'auth_token': 'nbs_abc' + '*' * 33, 'enabled': False}})
+        assert module.fail_kwargs['integration']['auth_token'] == TOKEN
+        assert module.fail_kwargs['integration']['id'] == 99
+
+
+class TestTheAnswerToAWriteIsLost:
+    """The request went out and may have been applied; the task must say so."""
+
+    def test_an_update(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'enabled': False,
+        }, stored={'scim': [SCIM]}, lost='PUT')
+        assert module.exit_kwargs is None
+        assert module.fail_kwargs['changed'] is True
+        assert module.fail_kwargs['integration']['id'] == SCIM['id']
+        assert 'may have been applied' in module.fail_kwargs['msg']
+
+    def test_a_removal(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'state': 'absent',
+        }, stored={'scim': [SCIM]}, lost='DELETE')
+        assert module.fail_kwargs['changed'] is True
+        assert module.fail_kwargs['integration']['id'] == SCIM['id']
+
+    def test_a_create(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1',
+        }, lost='POST')
+        assert module.fail_kwargs['changed'] is True
+        assert 'may have been applied' in module.fail_kwargs['msg']
+
+    def test_a_refused_update_is_not_a_change(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'enabled': False,
+        }, stored={'scim': [SCIM]}, put_error=(500, 'boom'))
+        assert module.fail_kwargs['changed'] is False
+        assert module.fail_kwargs['status_code'] == 500
