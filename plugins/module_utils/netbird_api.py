@@ -187,7 +187,13 @@ def _q(value):
 
 
 class NetBirdAPIError(Exception):
-    """Exception raised for NetBird API errors."""
+    """Exception raised for NetBird API errors.
+
+    ``maybe_applied`` is true when the failure came after the request was
+    sent and without an answer, so the server may have carried it out.
+    """
+    maybe_applied = False
+
     def __init__(self, message, status_code=None, response=None):
         self.message = message
         self.status_code = status_code
@@ -201,11 +207,7 @@ class NetBirdConnectionError(NetBirdAPIError):
     Subclasses NetBirdAPIError so existing ``except NetBirdAPIError`` blocks
     keep working; callers that need to distinguish a transient transport
     failure from a real API error can catch this directly.
-
-    ``maybe_applied`` is true when the failure came after the request was
-    sent, so the server may have carried it out.
     """
-    maybe_applied = False
 
     @classmethod
     def after_sending(cls, method, endpoint, error, while_doing=''):
@@ -349,9 +351,12 @@ class NetBirdAPI:
             )
 
         except ssl.SSLError as e:
-            # ssl.SSLError is a subclass of OSError but raised directly by
-            # the TLS layer; catch it before URLError so a cert problem
-            # surfaces as a TLS error, not a generic connection error.
+            # urllib wraps a failure to connect or to send the request in
+            # URLError. A TLS error that arrives bare was raised while the
+            # answer was awaited, so the request went out. Only a failed
+            # certificate check is certain to have come before it.
+            if not isinstance(e, ssl.SSLCertVerificationError):
+                raise NetBirdConnectionError.after_sending(method, endpoint, e, " (TLS)") from e
             raise NetBirdSSLError(
                 f"SSL error: {str(e)}. If using a private/self-signed CA, add it "
                 f"to the system trust store (or point REQUESTS_CA_BUNDLE / "

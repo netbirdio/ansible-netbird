@@ -358,7 +358,7 @@ def refused(error):
     if error.status_code == -1:
         # No answer at all. Only a connection lost after the request was
         # sent can have reached the server.
-        return not getattr(error, 'maybe_applied', False)
+        return not error.maybe_applied
     return error.status_code == 404 and 'integration not found' in str(error)
 
 
@@ -447,15 +447,23 @@ def run_module():
         if integration_id is None and spec['key'] and params[spec['key']] is None:
             module.fail_json(msg="%s or integration_id is required to say which %s integration is meant" % (spec['key'], label))
 
+        def listed(of_kind):
+            """The integrations of a type, or a failure: no write follows a read that cannot be trusted."""
+            items, _unused = api.list_idp_syncs(of_kind)
+            if not isinstance(items, list) or not all(isinstance(i, dict) and i.get('id') for i in items):
+                module.fail_json(msg=(
+                    "the API did not answer with the list of %s IdP sync integrations, so it is not known "
+                    "which exist. Nothing was changed" % KINDS[of_kind]['label']))
+            return items
+
         def list_all():
             """The integrations of the type; fails when the server has no such API."""
             try:
-                items, _unused = api.list_idp_syncs(kind)
+                return listed(kind)
             except NetBirdAPIError as e:
                 if e.status_code == 404:
                     module.fail_json(msg=UNAVAILABLE_MSG, status_code=404)
                 raise
-            return items
 
         existing = None
         integrations = None
@@ -467,6 +475,11 @@ def run_module():
                     raise
                 # 404 means either no such integration or no such endpoint.
                 integrations = list_all()
+            else:
+                if not isinstance(existing, dict) or str(existing.get('id')) != str(integration_id):
+                    module.fail_json(msg=(
+                        "the API did not answer the lookup of %s IdP sync integration %s with that integration. "
+                        "Nothing was changed" % (label, integration_id)))
             if existing is None and state == 'present':
                 module.fail_json(msg="%s IdP sync integration %s does not exist" % (label, integration_id))
         else:
@@ -517,8 +530,7 @@ def run_module():
             for other_kind in KINDS:
                 if other_kind == kind:
                     continue
-                listed, _unused = api.list_idp_syncs(other_kind)
-                sharing = [i for i in listed or [] if i.get('enabled') and i.get('connector_id') == connector]
+                sharing = [i for i in listed(other_kind) if i.get('enabled') and i.get('connector_id') == connector]
                 if sharing:
                     module.fail_json(msg=(
                         "%s refused: %s IdP sync integration id %s is enabled on the same connector (%s). NetBird "
@@ -564,23 +576,23 @@ def run_module():
             try:
                 return call(kind, *args)[0]
             except NetBirdAPIError as e:
-                if getattr(e, 'maybe_applied', False):
+                if e.maybe_applied:
                     result['changed'] = True
                 if before_failing and not refused(e):
                     result['changed'] = True
                     noted = NetBirdAPIError("%s. %s" % (e, before_failing), status_code=e.status_code, response=e.response)
                     # Still the same failure: callers ask it the same things.
-                    noted.maybe_applied = getattr(e, 'maybe_applied', False)
+                    noted.maybe_applied = e.maybe_applied
                     raise noted
                 raise
 
         def removed(removed_id):
             """Whether the server no longer has the integration; None when it cannot be told."""
             try:
-                api.get_idp_sync(kind, removed_id)
+                found, _unused = api.get_idp_sync(kind, removed_id)
             except NetBirdAPIError as e:
                 return True if e.status_code == 404 else None
-            return False
+            return False if isinstance(found, dict) and str(found.get('id')) == str(removed_id) else None
 
         if state == 'absent':
             if existing:

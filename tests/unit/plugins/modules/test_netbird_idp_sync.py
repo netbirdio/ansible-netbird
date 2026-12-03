@@ -101,7 +101,7 @@ def shown(item, plain_token=False):
 
 def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=None,
                token_only=False, token_error=None, no_api=False, answers=None, lost=None,
-               delete_error=None, delete_keeps=False, readback_error=None, create_error=None, unsent=None):
+               delete_error=None, delete_keeps=False, readback_error=None, create_error=None, unsent=None, reads=None):
     """Drive netbird_idp_sync.main().
 
     ``stored`` maps a kind to the integrations the fake server holds. Returns
@@ -119,7 +119,8 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
     server that fails a removal after it removed the integration, or without
     removing it when ``delete_keeps`` is set. ``create_error`` is the same
     for a create the server fails. ``unsent`` is an exception raised for
-    every write in place of sending it.
+    every write in place of sending it. ``reads`` maps an endpoint to what
+    a GET of it answers in place of the real content.
     """
     answers = answers or {}
 
@@ -154,6 +155,8 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
         requests.append((method, endpoint))
         if unsent is not None and method != 'GET':
             raise unsent
+        if method == 'GET' and endpoint in (reads or {}):
+            return reads[endpoint], 200
         if no_api:
             raise NetBirdAPIError('404 page not found', status_code=404)
         if endpoint in by_path:
@@ -1357,3 +1360,53 @@ class TestATokenAnswerLostSaysWhatWasDone:
         assert module.fail_kwargs['integration']['id'] == 99
         assert module.fail_kwargs['integration']['enabled'] is False
         assert module.fail_kwargs['integration']['auth_token'] == TOKEN
+
+
+MALFORMED_LISTS = [None, '', 'ok', {}, {'id': 1}, [None], ['x']]
+
+
+class TestAReadThatDoesNotSayWhatExists:
+    """No write may follow a read that cannot be trusted."""
+
+    @pytest.mark.parametrize('answer', MALFORMED_LISTS)
+    def test_a_malformed_list_stops_a_create(self, monkeypatch, answer):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1',
+        }, reads={PATHS['scim']: answer})
+        assert writes == []
+        assert module.exit_kwargs is None
+        assert 'changed' not in module.fail_kwargs or module.fail_kwargs['changed'] is False
+        assert 'list' in module.fail_kwargs['msg']
+
+    @pytest.mark.parametrize('answer', MALFORMED_LISTS)
+    def test_a_malformed_list_of_the_other_type_stops_a_create(self, monkeypatch, answer):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1',
+        }, reads={PATHS['okta_scim']: answer})
+        assert writes == []
+        assert module.exit_kwargs is None
+
+    @pytest.mark.parametrize('answer', MALFORMED_LISTS)
+    def test_a_malformed_list_stops_an_enable(self, monkeypatch, answer):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'integration_id': 1, 'enabled': True,
+        }, stored={'scim': [dict(SCIM, enabled=False)]}, reads={PATHS['scim']: answer})
+        assert writes == []
+        assert module.exit_kwargs is None
+
+    @pytest.mark.parametrize('answer', [None, '', 'ok', [], {}, {'enabled': True}, {'id': 2, 'provider': 'jumpcloud'}])
+    def test_a_lookup_by_id_must_answer_with_that_integration(self, monkeypatch, answer):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'integration_id': 1, 'provider': 'jumpcloud', 'connector_id': 'conn-1',
+            'enabled': False,
+        }, stored={'scim': [SCIM]}, reads={'%s/1' % PATHS['scim']: answer})
+        assert writes == []
+        assert module.exit_kwargs is None
+        assert 'integration 1' in module.fail_kwargs['msg']
+
+    def test_an_empty_list_is_a_valid_answer(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1',
+        }, reads={PATHS['scim']: [], PATHS['okta_scim']: []})
+        assert module.fail_kwargs is None
+        assert [w[0] for w in writes] == ['POST']

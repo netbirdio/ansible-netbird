@@ -260,3 +260,41 @@ class TestTheErrorForARequestThatMayHaveBeenApplied:
         assert 'PUT /api/x' in str(error)
         assert 'timed out' in str(error)
         assert 'may have been applied' in str(error)
+
+
+class TestATlsFailureThatOpenUrlRaisesItself:
+    """urllib wraps a failure to connect or to send in URLError. A TLS error
+    that reaches the client bare came while the answer was awaited."""
+
+    @pytest.mark.parametrize('error', [
+        ssl.SSLEOFError(8, 'EOF occurred in violation of protocol'),
+        ssl.SSLError(1, '[SSL] record layer failure'),
+        ssl.SSLZeroReturnError(6, 'TLS/SSL connection has been closed (EOF)'),
+    ])
+    def test_a_disconnect_may_have_applied_the_request(self, monkeypatch, error):
+        def refuse(*args, **kwargs):
+            raise error
+
+        monkeypatch.setattr(netbird_api, 'open_url', refuse)
+        api = NetBirdAPI(FakeModule(), 'https://nb.example.com', 'tok')
+        with pytest.raises(NetBirdAPIError) as caught:
+            api.post('/api/integrations/scim-idp/1/token')
+        assert caught.value.maybe_applied is True
+        assert caught.value.status_code == -1
+        assert 'may have been applied' in str(caught.value)
+
+    @pytest.mark.parametrize('error', [
+        ssl.SSLCertVerificationError(1, 'certificate verify failed'),
+        URLError(ssl.SSLCertVerificationError(1, 'certificate verify failed')),
+        URLError(ssl.SSLError(1, 'wrong version number')),
+    ])
+    def test_a_failure_to_set_the_connection_up_cannot_have(self, monkeypatch, error):
+        def refuse(*args, **kwargs):
+            raise error
+
+        monkeypatch.setattr(netbird_api, 'open_url', refuse)
+        api = NetBirdAPI(FakeModule(), 'https://nb.example.com', 'tok')
+        with pytest.raises(NetBirdAPIError) as caught:
+            api.post('/api/integrations/scim-idp/1/token')
+        assert caught.value.maybe_applied is False
+        assert 'may have been applied' not in str(caught.value)

@@ -3,5 +3,7 @@ bugfixes:
     answer of the API is read is now reported as a failed task with a connection error that says the request may have
     been applied. It used to end the module with a Python traceback or with advice about certificates, which also lost
     the result of anything the task had already changed.
+  - All modules - a TLS connection that breaks while the answer is awaited is reported as a lost connection after
+    the request was sent, where it was reported as a certificate problem.
   - All modules - an API error whose body cannot be read is reported with its HTTP status, where the module ended with
     a Python traceback.
