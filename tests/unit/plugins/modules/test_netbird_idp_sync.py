@@ -99,7 +99,8 @@ def shown(item, plain_token=False):
 
 
 def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=None,
-               token_only=False, token_error=None, no_api=False, answers=None, lost=None):
+               token_only=False, token_error=None, no_api=False, answers=None, lost=None,
+               delete_error=None, delete_keeps=False):
     """Drive netbird_idp_sync.main().
 
     ``stored`` maps a kind to the integrations the fake server holds. Returns
@@ -112,7 +113,10 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
     ``answers`` maps ``create``, ``update`` or ``token`` to what the server
     answers that write with, after applying it, in place of the integration.
     ``lost`` names a method (``PUT``, ``POST``, ``DELETE``) whose answer is
-    lost on the way back, after the server applied the request.
+    lost on the way back, after the server applied the request; ``TOKEN`` is
+    the token replacement. ``delete_error`` is ``(status, message)`` for a
+    server that fails a removal after it removed the integration, or without
+    removing it when ``delete_keeps`` is set.
     """
     answers = answers or {}
 
@@ -173,6 +177,7 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
             if token_error:
                 raise NetBirdAPIError(token_error[1], status_code=token_error[0])
             item['auth_token'] = NEW_TOKEN
+            maybe_lost('TOKEN', endpoint)
             if 'token' in answers:
                 return answers['token'], 200
             if token_only:
@@ -192,7 +197,11 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
                 return answers['update'], 200
             return shown(item), 200
         assert method == 'DELETE', method
+        if delete_error and delete_keeps:
+            raise NetBirdAPIError(delete_error[1], status_code=delete_error[0])
         stored[kind].remove(item)
+        if delete_error:
+            raise NetBirdAPIError(delete_error[1], status_code=delete_error[0])
         maybe_lost(method, endpoint)
         return {}, 200
 
@@ -1114,3 +1123,52 @@ class TestTheAnswerToAWriteIsLost:
         }, stored={'scim': [SCIM]}, put_error=(500, 'boom'))
         assert module.fail_kwargs['changed'] is False
         assert module.fail_kwargs['status_code'] == 500
+
+
+class TestARemovalThatFailsOnTheServer:
+    """The server removes the integration first and can still fail after it."""
+
+    ABSENT = {'type': 'scim', 'provider': 'jumpcloud', 'state': 'absent'}
+
+    def test_gone_after_a_500_is_a_change_and_the_error_is_kept(self, monkeypatch):
+        module, writes, stored = run_module(
+            monkeypatch, self.ABSENT, stored={'scim': [SCIM]}, delete_error=(500, 'store cleanup failed'))
+        assert module.exit_kwargs is None
+        assert module.fail_kwargs['changed'] is True
+        assert module.fail_kwargs['status_code'] == 500
+        assert 'store cleanup failed' in module.fail_kwargs['msg']
+        assert 'was removed' in module.fail_kwargs['msg']
+        assert module.fail_kwargs['integration']['id'] == SCIM['id']
+        assert module.requests[-1] == ('GET', '%s/%s' % (PATHS['scim'], SCIM['id']))
+
+    def test_still_there_after_a_500_is_no_change(self, monkeypatch):
+        module, writes, stored = run_module(
+            monkeypatch, self.ABSENT, stored={'scim': [SCIM]}, delete_error=(500, 'boom'), delete_keeps=True)
+        assert module.fail_kwargs['changed'] is False
+        assert module.fail_kwargs['status_code'] == 500
+        assert 'was removed' not in module.fail_kwargs['msg']
+
+    def test_a_refusal_is_not_read_back(self, monkeypatch):
+        module, writes, stored = run_module(
+            monkeypatch, self.ABSENT, stored={'scim': [SCIM]}, delete_error=(403, 'no'), delete_keeps=True)
+        assert module.fail_kwargs['changed'] is False
+        assert module.requests[-1][0] == 'DELETE'
+
+
+class TestATokenAnswerLostSaysWhatWasDone:
+
+    def test_without_an_update_it_does_not_claim_one(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'regenerate_token': True,
+        }, stored={'scim': [SCIM]}, lost='TOKEN')
+        assert [w[0] for w in writes] == ['POST']
+        assert module.fail_kwargs['changed'] is True
+        assert 'was updated' not in module.fail_kwargs['msg']
+        assert 'may have been applied' in module.fail_kwargs['msg']
+
+    def test_after_an_update_it_says_so(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'enabled': False, 'regenerate_token': True,
+        }, stored={'scim': [SCIM]}, lost='TOKEN')
+        assert 'was updated' in module.fail_kwargs['msg']
+        assert module.fail_kwargs['integration']['enabled'] is False

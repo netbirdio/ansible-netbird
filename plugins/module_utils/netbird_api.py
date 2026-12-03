@@ -207,6 +207,18 @@ class NetBirdConnectionError(NetBirdAPIError):
     """
     maybe_applied = False
 
+    @classmethod
+    def after_sending(cls, method, endpoint, error, while_doing=''):
+        """The error for a request that failed once it was on its way."""
+        lost = cls(
+            f"Connection to the API was lost during {method} {endpoint}{while_doing}: "
+            f"{str(error) or type(error).__name__}. The request may have been applied",
+            status_code=-1,
+            response=None,
+        )
+        lost.maybe_applied = True
+        return lost
+
 
 class NetBirdSSLError(NetBirdAPIError):
     """TLS / certificate verification failure reaching the NetBird API."""
@@ -296,14 +308,8 @@ class NetBirdAPI:
                 # The server answered, so it took the request. Say so, whatever
                 # broke the read: a caller that made an earlier change in the
                 # same task has to be able to report it.
-                lost = NetBirdConnectionError(
-                    f"Connection to the API was lost while the answer to {method} {endpoint} was read "
-                    f"(HTTP {status_code}): {str(e) or type(e).__name__}. The request may have been applied",
-                    status_code=-1,
-                    response=None,
-                )
-                lost.maybe_applied = True
-                raise lost from e
+                raise NetBirdConnectionError.after_sending(
+                    method, endpoint, e, f" while its answer (HTTP {status_code}) was read") from e
 
             if response_body:
                 try:
@@ -366,14 +372,7 @@ class NetBirdAPI:
             # is read. Unlike URLError this can come after the server took
             # the request, so the caller must be able to report what the
             # task had already changed.
-            lost = NetBirdConnectionError(
-                f"Connection to the API was lost during {method} {endpoint}: {str(e) or type(e).__name__}. "
-                f"The request may have been applied",
-                status_code=-1,
-                response=None,
-            )
-            lost.maybe_applied = True
-            raise lost from e
+            raise NetBirdConnectionError.after_sending(method, endpoint, e) from e
 
     def get(self, endpoint, params=None):
         """Make a GET request."""

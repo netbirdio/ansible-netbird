@@ -75,10 +75,13 @@ description:
     SCIM integration does not match the users of a SCIM one). Local users,
     users who log in through another connector and users of another
     integration of the same type are all matched. A matched user gets
-    the name, the groups and the blocked state the identity provider
-    reports. Keep the email addresses of local administrators out of
-    what the identity provider provisions, so that a sync cannot block
-    them or change their groups.
+    the blocked state the identity provider reports and is put in the
+    groups the integration syncs for that user. Groups the user has that
+    did not come from the integration are kept. The name is taken over
+    only by an integration with a O(connector_id), and only when the
+    identity provider reports one. Keep the email addresses of local
+    administrators out of what the identity provider provisions, so that
+    a sync cannot block them or change their synced groups.
   - This is a NetBird Cloud and Enterprise feature. On a server without
     it the module fails with a message that says so.
 version_added: "1.6.0"
@@ -211,7 +214,12 @@ extends_documentation_fragment:
   - community.ansible_netbird.netbird
 attributes:
   check_mode:
-    description: Can run in C(check_mode) and predict changes without modifying the target.
+    description:
+      - Can run in C(check_mode) and predict changes without modifying the target.
+      - Check mode predicts a create from what the task states. It cannot tell whether the server will take
+        it. A server with the embedded identity provider refuses a create whose O(connector_id) is missing or
+        names no connector, a server without it refuses one that gives O(connector_id), and some refuse a
+        SCIM create without O(prefix). Those refusals show only in a real run.
     support: full
   diff_mode:
     description: This module does not report a diff of the changes it makes.
@@ -511,11 +519,30 @@ def run_module():
                     result['changed'] = True
                 raise
 
+        def removed(removed_id):
+            """Whether the server no longer has the integration."""
+            try:
+                api.get_idp_sync(kind, removed_id)
+            except NetBirdAPIError as e:
+                return e.status_code == 404
+            return False
+
         if state == 'absent':
             if existing:
                 result['integration'] = existing
                 if not module.check_mode:
-                    write(api.delete_idp_sync, existing['id'])
+                    try:
+                        write(api.delete_idp_sync, existing['id'])
+                    except NetBirdAPIError as e:
+                        # The server removes the integration before it clears
+                        # the integration's own data, and can fail there.
+                        if (e.status_code or 0) < 500 or not removed(existing['id']):
+                            raise
+                        result['changed'] = True
+                        module.fail_json(
+                            msg="%s IdP sync integration %s was removed, but the server then failed: %s" % (
+                                label, existing['id'], e),
+                            status_code=e.status_code, response=e.response, **result)
                 result['changed'] = True
             module.exit_json(**result)
 
@@ -525,6 +552,7 @@ def run_module():
                 refuse_second_active(
                     "enabling %s IdP sync integration %s" % (label, existing['id']), existing.get('connector_id'))
             integration = existing
+            updated = False
             if body:
                 if module.check_mode:
                     integration = dict(existing, **body)
@@ -534,6 +562,7 @@ def run_module():
                     # What a failure reports: the update was accepted.
                     result['integration'] = dict(existing, **body)
                     integration = answered(answer, "%s IdP sync integration %s was updated" % (label, existing['id']))
+                    updated = True
                 result['changed'] = True
             result['integration'] = integration
             if params['regenerate_token']:
@@ -544,7 +573,7 @@ def run_module():
                         module.fail_json(
                             msg="the token of %s IdP sync integration %s could not be replaced%s: %s" % (
                                 label, existing['id'],
-                                ' (the integration was updated)' if result['changed'] else '', e),
+                                ' (the integration was updated)' if updated else '', e),
                             status_code=e.status_code, response=e.response, **result)
                     # Servers answer with the whole integration or with the token alone.
                     answer = answered(

@@ -249,3 +249,14 @@ class TestAnswerThatIsNeitherJsonNorUtf8:
         data, status = api.get('/api/x')
         assert status == 200
         assert 'not json' in data
+
+
+class TestTheErrorForARequestThatMayHaveBeenApplied:
+
+    def test_the_message_and_the_flag_come_together(self):
+        error = NetBirdConnectionError.after_sending('PUT', '/api/x', socket.timeout('timed out'))
+        assert error.maybe_applied is True
+        assert error.status_code == -1
+        assert 'PUT /api/x' in str(error)
+        assert 'timed out' in str(error)
+        assert 'may have been applied' in str(error)
