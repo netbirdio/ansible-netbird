@@ -218,8 +218,9 @@ notes:
     creating, enabling, disabling, changing prefixes, replacing a token
     and removing, from this module, from several plays or controllers,
     and from any other API client or the dashboard.
-  - A write that the server fails with an error of its own (HTTP 5xx) can
-    still have had an effect. NetBird releases an integration's users and
+  - A write that the server fails can still have had an effect, unless
+    the server refused it at the start (a bad request, a rejected token,
+    a missing permission or an integration that does not exist). NetBird releases an integration's users and
     groups before it saves a disabling or removes the integration, and
     makes the admin service user before it stores a new integration. The
     module reports such a failed disabling, removal or create as changed
@@ -343,6 +344,18 @@ IMMUTABLE = {'scim': ('provider',)}
 def options_of(kind):
     """Every type-specific option the kind takes. All of them are create inputs."""
     return set(KINDS[kind]['create_only'])
+
+
+def refused(error):
+    """Whether NetBird turned a write down before it did anything.
+
+    It checks the token, the permission, the request and that the integration
+    exists first. Every other failure comes from a later step, also the 404
+    it answers when it cannot save an integration.
+    """
+    if error.status_code in (400, 401, 403, 429):
+        return True
+    return error.status_code == 404 and 'integration not found' in str(error)
 
 
 def find_matches(integrations, kind, params):
@@ -539,8 +552,9 @@ def run_module():
             """Send a write. If its answer is lost, the task counts as changed.
 
             ``before_failing`` says what NetBird does for this write before
-            the step that a server error (5xx) comes from. Such a failure
-            counts as changed too, and its message says what may be left.
+            its later steps, which can still fail. A failure that is not one
+            of the refusals NetBird makes first counts as changed too, and
+            its message says what may be left.
             """
             before_failing = kwargs.get('before_failing')
             try:
@@ -548,7 +562,7 @@ def run_module():
             except NetBirdAPIError as e:
                 if getattr(e, 'maybe_applied', False):
                     result['changed'] = True
-                if before_failing and (e.status_code or 0) >= 500:
+                if before_failing and not refused(e):
                     result['changed'] = True
                     raise NetBirdAPIError("%s. %s" % (e, before_failing), status_code=e.status_code, response=e.response)
                 raise
@@ -572,7 +586,7 @@ def run_module():
                         # The server releases the users and groups, removes
                         # the integration and then clears the integration's
                         # own data. It can fail at each step.
-                        if (e.status_code or 0) < 500:
+                        if refused(e):
                             raise
                         gone = removed(existing['id'])
                         module.fail_json(

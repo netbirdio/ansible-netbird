@@ -1167,6 +1167,56 @@ class TestAWriteTheServerFailsAfterItChangedSomething:
         assert 'service user' not in module.fail_kwargs['msg']
 
 
+class TestWhichFailuresComeAfterTheServerChangedSomething:
+    """NetBird refuses with 400, 401, 403 and 404 'integration not found' first."""
+
+    DISABLE = {'type': 'scim', 'provider': 'jumpcloud', 'enabled': False}
+    CREATE = {'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1'}
+    ABSENT = {'type': 'scim', 'provider': 'jumpcloud', 'state': 'absent'}
+
+    @pytest.mark.parametrize('error', [
+        (404, 'could not update the integration'),
+        (422, 'failed to connect to IdP: timeout'),
+        (502, 'Bad Gateway'),
+    ])
+    def test_a_disable_that_fails_after_the_cleanup_is_a_change(self, monkeypatch, error):
+        module, writes, stored = run_module(monkeypatch, self.DISABLE, stored={'scim': [SCIM]}, put_error=error)
+        assert module.fail_kwargs['changed'] is True
+        assert module.fail_kwargs['status_code'] == error[0]
+        assert error[1] in module.fail_kwargs['msg']
+        assert 'users and groups' in module.fail_kwargs['msg']
+
+    @pytest.mark.parametrize('error', [
+        (400, "couldn't parse JSON request"), (401, 'token invalid'), (403, 'permission denied'),
+        (404, 'integration not found'), (429, 'too many requests'),
+    ])
+    def test_a_disable_refused_before_the_cleanup_is_no_change(self, monkeypatch, error):
+        module, writes, stored = run_module(monkeypatch, self.DISABLE, stored={'scim': [SCIM]}, put_error=error)
+        assert module.fail_kwargs['changed'] is False
+        assert module.fail_kwargs['status_code'] == error[0]
+        assert 'users and groups' not in module.fail_kwargs['msg']
+
+    def test_a_create_that_fails_after_the_service_user_is_a_change(self, monkeypatch):
+        module, writes, stored = run_module(
+            monkeypatch, self.CREATE, create_error=(422, 'failed to initialize IdP: boom'))
+        assert module.fail_kwargs['changed'] is True
+        assert module.fail_kwargs['status_code'] == 422
+        assert 'service user' in module.fail_kwargs['msg']
+
+    def test_a_removal_that_fails_with_another_4xx_is_read_back(self, monkeypatch):
+        module, writes, stored = run_module(
+            monkeypatch, self.ABSENT, stored={'scim': [SCIM]}, delete_error=(422, 'failed'), delete_keeps=True)
+        assert module.fail_kwargs['changed'] is True
+        assert 'is still there' in module.fail_kwargs['msg']
+        assert 'users and groups' in module.fail_kwargs['msg']
+
+    def test_a_removal_refused_as_not_found_is_no_change(self, monkeypatch):
+        module, writes, stored = run_module(
+            monkeypatch, self.ABSENT, stored={'scim': [SCIM]}, delete_error=(404, 'integration not found'),
+            delete_keeps=True)
+        assert module.fail_kwargs['changed'] is False
+
+
 class TestACreateAnsweredWithoutTheTokenIsStillDisabled:
 
     def test_the_disable_is_sent_and_the_missing_token_reported(self, monkeypatch):
