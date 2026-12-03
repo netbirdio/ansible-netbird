@@ -594,9 +594,9 @@ class TestTokenReplacementFails:
     def test_without_an_update_nothing_changed(self, monkeypatch):
         module, writes, stored = run_module(monkeypatch, {
             'type': 'scim', 'provider': 'jumpcloud', 'regenerate_token': True,
-        }, stored={'scim': [SCIM]}, token_error=(500, 'boom'))
+        }, stored={'scim': [SCIM]}, token_error=(403, 'boom'))
         assert module.fail_kwargs['changed'] is False
-        assert module.fail_kwargs['status_code'] == 500
+        assert module.fail_kwargs['status_code'] == 403
 
 
 class TestOptionsOfAnotherTypeOnRemoval:
@@ -1129,12 +1129,13 @@ class TestTheAnswerToAWriteIsLost:
         assert module.fail_kwargs['changed'] is True
         assert 'may have been applied' in module.fail_kwargs['msg']
 
-    def test_a_failed_update_that_does_not_disable_is_not_a_change(self, monkeypatch):
+    def test_a_refused_update_that_does_not_disable_is_not_a_change(self, monkeypatch):
         module, writes, stored = run_module(monkeypatch, {
             'type': 'scim', 'provider': 'jumpcloud', 'group_prefixes': ['ops-'],
-        }, stored={'scim': [SCIM]}, put_error=(500, 'boom'))
+        }, stored={'scim': [SCIM]}, put_error=(404, 'could not update the integration'))
         assert module.fail_kwargs['changed'] is False
-        assert module.fail_kwargs['status_code'] == 500
+        assert module.fail_kwargs['status_code'] == 404
+        assert 'may have been applied' not in module.fail_kwargs['msg']
 
 
 class TestAWriteTheServerFailsAfterItChangedSomething:
@@ -1408,5 +1409,84 @@ class TestAReadThatDoesNotSayWhatExists:
         module, writes, stored = run_module(monkeypatch, {
             'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1',
         }, reads={PATHS['scim']: [], PATHS['okta_scim']: []})
+        assert module.fail_kwargs is None
+        assert [w[0] for w in writes] == ['POST']
+
+
+class TestAServerErrorAfterAWriteWasSent:
+    """A proxy can answer 502 or 504 after NetBird carried the request out."""
+
+    @pytest.mark.parametrize('status', [500, 502, 504])
+    def test_a_token_replacement_may_have_been_applied(self, monkeypatch, status):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'regenerate_token': True,
+        }, stored={'scim': [SCIM]}, token_error=(status, 'Gateway Timeout'))
+        assert module.exit_kwargs is None
+        assert module.fail_kwargs['changed'] is True
+        assert module.fail_kwargs['status_code'] == status
+        assert 'Gateway Timeout' in module.fail_kwargs['msg']
+        assert 'may have been applied' in module.fail_kwargs['msg']
+        assert 'was updated' not in module.fail_kwargs['msg']
+
+    @pytest.mark.parametrize('error', [(403, 'permission denied'), (404, 'integration not found'),
+                                       (404, 'could not update the integration')])
+    def test_a_refused_token_replacement_is_no_change(self, monkeypatch, error):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'regenerate_token': True,
+        }, stored={'scim': [SCIM]}, token_error=error)
+        assert module.fail_kwargs['changed'] is False
+        assert 'may have been applied' not in module.fail_kwargs['msg']
+
+    @pytest.mark.parametrize('status', [500, 504])
+    def test_an_update_that_does_not_disable_may_have_been_applied(self, monkeypatch, status):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'group_prefixes': ['ops-'],
+        }, stored={'scim': [SCIM]}, put_error=(status, 'boom'))
+        assert module.fail_kwargs['changed'] is True
+        assert module.fail_kwargs['status_code'] == status
+        assert 'may have been applied' in module.fail_kwargs['msg']
+        assert 'users and groups' not in module.fail_kwargs['msg']
+
+
+class TestADisableAfterACreateWarnsLikeAnyDisable:
+
+    def test_a_failed_disable_names_the_users_and_groups(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1', 'enabled': False,
+        }, put_error=(404, 'could not update the integration'))
+        assert module.fail_kwargs['changed'] is True
+        assert module.fail_kwargs['integration']['auth_token'] == TOKEN
+        assert 'created' in module.fail_kwargs['msg']
+        assert 'users and groups' in module.fail_kwargs['msg']
+
+
+class TestAListRowThatDoesNotSayEnough:
+    """The rows decide whether a write is safe, so each must say what it is."""
+
+    CREATE = {'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1'}
+
+    @pytest.mark.parametrize('row', [
+        {'id': 5, 'provider': 'okta'},
+        {'id': 5, 'provider': 'okta', 'enabled': None},
+        {'id': 5, 'provider': 'okta', 'enabled': 'true'},
+        {'id': 5, 'enabled': True},
+        {'id': 5, 'enabled': True, 'provider': None},
+    ])
+    def test_an_incomplete_scim_row_stops_a_create(self, monkeypatch, row):
+        module, writes, stored = run_module(monkeypatch, self.CREATE, reads={PATHS['scim']: [row]})
+        assert writes == []
+        assert module.exit_kwargs is None
+        assert 'list' in module.fail_kwargs['msg']
+
+    @pytest.mark.parametrize('row', [{'id': 5}, {'id': 5, 'enabled': 1}])
+    def test_an_incomplete_okta_row_stops_a_scim_create(self, monkeypatch, row):
+        module, writes, stored = run_module(monkeypatch, self.CREATE, reads={PATHS['okta_scim']: [row]})
+        assert writes == []
+        assert module.exit_kwargs is None
+
+    def test_an_okta_row_needs_no_provider(self, monkeypatch):
+        module, writes, stored = run_module(
+            monkeypatch, self.CREATE,
+            reads={PATHS['okta_scim']: [{'id': 5, 'enabled': False, 'connector_id': 'conn-9'}]})
         assert module.fail_kwargs is None
         assert [w[0] for w in writes] == ['POST']

@@ -218,6 +218,10 @@ notes:
     creating, enabling, disabling, changing prefixes, replacing a token
     and removing, from this module, from several plays or controllers,
     and from any other API client or the dashboard.
+  - A write answered with a server error (HTTP 5xx) is reported as
+    changed, because a proxy in front of NetBird can give that answer
+    after NetBird carried the request out. For a token replacement that
+    means the old token may no longer work; replace it again to get one.
   - A write that the server fails can still have had an effect, unless
     the server refused it at the start (a bad request, a rejected token,
     a missing permission or an integration that does not exist). NetBird releases an integration's users and
@@ -330,6 +334,10 @@ TYPE_OPTIONS = tuple(sorted(set(o for spec in KINDS.values() for o in spec['crea
 RELEASES = (
     "NetBird releases the integration's users and groups before it %s, so they may already have been released")
 
+SERVER_ERROR = (
+    "The answer is a server error, which a proxy in front of NetBird can give after NetBird carried the "
+    "request out, so the request may have been applied")
+
 UNAVAILABLE_MSG = (
     "the IdP sync API is not available on this server (HTTP 404). "
     "IdP sync is a NetBird Cloud and Enterprise feature; a self-hosted "
@@ -344,6 +352,19 @@ IMMUTABLE = {'scim': ('provider',)}
 def options_of(kind):
     """Every type-specific option the kind takes. All of them are create inputs."""
     return set(KINDS[kind]['create_only'])
+
+
+def complete(row, kind):
+    """Whether a row of the API says enough to decide a write on.
+
+    The checks for another active integration read ``enabled``, and a SCIM
+    integration is found by its ``provider``. A row without them would pass
+    for one that is disabled or for another provider's.
+    """
+    if not isinstance(row, dict) or not row.get('id') or not isinstance(row.get('enabled'), bool):
+        return False
+    key = KINDS[kind]['key']
+    return key is None or (isinstance(row.get(key), str) and bool(row[key]))
 
 
 def refused(error):
@@ -450,7 +471,7 @@ def run_module():
         def listed(of_kind):
             """The integrations of a type, or a failure: no write follows a read that cannot be trusted."""
             items, _unused = api.list_idp_syncs(of_kind)
-            if not isinstance(items, list) or not all(isinstance(i, dict) and i.get('id') for i in items):
+            if not isinstance(items, list) or not all(complete(i, of_kind) for i in items):
                 module.fail_json(msg=(
                     "the API did not answer with the list of %s IdP sync integrations, so it is not known "
                     "which exist. Nothing was changed" % KINDS[of_kind]['label']))
@@ -476,7 +497,7 @@ def run_module():
                 # 404 means either no such integration or no such endpoint.
                 integrations = list_all()
             else:
-                if not isinstance(existing, dict) or str(existing.get('id')) != str(integration_id):
+                if not complete(existing, kind) or str(existing['id']) != str(integration_id):
                     module.fail_json(msg=(
                         "the API did not answer the lookup of %s IdP sync integration %s with that integration. "
                         "Nothing was changed" % (label, integration_id)))
@@ -570,7 +591,9 @@ def run_module():
             ``before_failing`` says what NetBird does for this write before
             its later steps, which can still fail. A failure that is not one
             of the refusals NetBird makes first counts as changed too, and
-            its message says what may be left.
+            its message says what may be left. So does a server error (5xx)
+            on any write: a proxy can answer one after NetBird carried the
+            request out.
             """
             before_failing = kwargs.get('before_failing')
             try:
@@ -578,9 +601,15 @@ def run_module():
             except NetBirdAPIError as e:
                 if e.maybe_applied:
                     result['changed'] = True
+                notes = []
+                if (e.status_code or 0) >= 500:
+                    notes.append(SERVER_ERROR)
                 if before_failing and not refused(e):
+                    notes.append(before_failing)
+                if notes:
                     result['changed'] = True
-                    noted = NetBirdAPIError("%s. %s" % (e, before_failing), status_code=e.status_code, response=e.response)
+                    noted = NetBirdAPIError(
+                        "%s. %s" % (e, '. '.join(notes)), status_code=e.status_code, response=e.response)
                     # Still the same failure: callers ask it the same things.
                     noted.maybe_applied = e.maybe_applied
                     raise noted
@@ -684,7 +713,9 @@ def run_module():
         if params['enabled'] is False:
             # A create takes no enabled value; the integration starts enabled.
             try:
-                disabled = write(api.update_idp_sync, created['id'], {'enabled': False})
+                disabled = write(
+                    api.update_idp_sync, created['id'], {'enabled': False},
+                    before_failing=RELEASES % 'saves it as disabled')
             except NetBirdAPIError as e:
                 module.fail_json(
                     msg="%s IdP sync integration %s was created but could not be disabled: %s" % (label, created['id'], e),
