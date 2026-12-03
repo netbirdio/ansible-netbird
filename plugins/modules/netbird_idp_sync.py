@@ -61,6 +61,11 @@ description:
     and the next sync of the other removes those that its identity
     provider does not have. Give integrations whose groups must not
     affect each other prefixes that do not overlap before the first sync.
+  - While two such integrations are both enabled, a group that both
+    produce the same identifier for is one group in NetBird. Users of the
+    second integration are added to the group the first one made and get
+    whatever access that group gives, through policies and routes, without
+    anyone having granted it to them.
   - Groups an integration synced keep their identifiers when it is removed.
     A later integration treats every such group whose identifier starts
     with its own identifier prefix as its own, and removes the ones its
@@ -494,8 +499,14 @@ def run_module():
             except NetBirdAPIError as e:
                 if e.status_code != 404:
                     raise
-                # 404 means either no such integration or no such endpoint.
+                # 404 means no such endpoint, no such integration, or a lookup
+                # NetBird could not carry out: it answers 404 for that too.
                 integrations = list_all()
+                if any(str(i['id']) == str(integration_id) for i in integrations):
+                    module.fail_json(msg=(
+                        "the API answered the lookup of %s IdP sync integration %s with %s, but its list has that "
+                        "integration, so it is not known whether it can be reached. Nothing was changed; run the "
+                        "task again" % (label, integration_id, e)), status_code=e.status_code, **result)
             else:
                 if not complete(existing, kind) or str(existing['id']) != str(integration_id):
                     module.fail_json(msg=(
@@ -620,8 +631,19 @@ def run_module():
             try:
                 found, _unused = api.get_idp_sync(kind, removed_id)
             except NetBirdAPIError as e:
-                return True if e.status_code == 404 else None
-            return False if isinstance(found, dict) and str(found.get('id')) == str(removed_id) else None
+                if e.status_code != 404:
+                    return None
+            else:
+                return False if isinstance(found, dict) and str(found.get('id')) == str(removed_id) else None
+            # NetBird answers 404 for a lookup it could not carry out as
+            # well, so the integration is gone only if the list agrees.
+            try:
+                rows, _unused = api.list_idp_syncs(kind)
+            except NetBirdAPIError:
+                return None
+            if not isinstance(rows, list) or not all(isinstance(r, dict) and r.get('id') for r in rows):
+                return None
+            return None if any(str(r['id']) == str(removed_id) for r in rows) else True
 
         if state == 'absent':
             if existing:
@@ -701,9 +723,20 @@ def run_module():
             visible['enabled'] = params['enabled'] is not False
             result.update(changed=True, integration=visible)
             module.exit_json(**result)
-        answer = write(api.create_idp_sync, body, before_failing=(
-            "NetBird makes the integration's admin service user before it stores the integration, so one may "
-            "have been left behind. It cannot be deleted, and another create makes another one"))
+        try:
+            answer = write(api.create_idp_sync, body, before_failing=(
+                "NetBird makes the integration's admin service user before it stores the integration, so one may "
+                "have been left behind. It cannot be deleted, and another create makes another one"))
+        except NetBirdAPIError as e:
+            if not (e.maybe_applied or (e.status_code or 0) >= 500):
+                raise
+            # The integration may exist although the task never saw it.
+            module.fail_json(msg=(
+                "%s. If the %s IdP sync integration was created, it is enabled%s and its token was not received. "
+                "Run the task again with regenerate_token: it then finds the integration, applies the settings "
+                "and returns a new token" % (
+                    e, label, ' although the task asks for it disabled' if params['enabled'] is False else '')),
+                status_code=e.status_code, response=e.response, **result)
         created = answered(answer, "a %s IdP sync integration was created" % label)
         result.update(changed=True, integration=created)
         # Without its token a new integration cannot be set up at the
@@ -720,6 +753,8 @@ def run_module():
                 module.fail_json(
                     msg="%s IdP sync integration %s was created but could not be disabled: %s" % (label, created['id'], e),
                     status_code=e.status_code, response=e.response, **result)
+            # What a failure reports: the disabling was accepted.
+            result['integration'] = dict(created, enabled=False)
             disabled = answered(disabled, "%s IdP sync integration %s was created and its disabling was accepted" % (
                 label, created['id']))
             # Keep the token: only the create answer carries it in full.

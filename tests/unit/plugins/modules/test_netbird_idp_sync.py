@@ -101,7 +101,8 @@ def shown(item, plain_token=False):
 
 def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=None,
                token_only=False, token_error=None, no_api=False, answers=None, lost=None,
-               delete_error=None, delete_keeps=False, readback_error=None, create_error=None, unsent=None, reads=None):
+               delete_error=None, delete_keeps=False, readback_error=None, create_error=None, unsent=None, reads=None,
+               read_errors=None):
     """Drive netbird_idp_sync.main().
 
     ``stored`` maps a kind to the integrations the fake server holds. Returns
@@ -120,7 +121,8 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
     removing it when ``delete_keeps`` is set. ``create_error`` is the same
     for a create the server fails. ``unsent`` is an exception raised for
     every write in place of sending it. ``reads`` maps an endpoint to what
-    a GET of it answers in place of the real content.
+    a GET of it answers in place of the real content, ``read_errors`` to the
+    ``(status, message)`` it fails with.
     """
     answers = answers or {}
 
@@ -155,6 +157,8 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
         requests.append((method, endpoint))
         if unsent is not None and method != 'GET':
             raise unsent
+        if method == 'GET' and endpoint in (read_errors or {}):
+            raise NetBirdAPIError(read_errors[endpoint][1], status_code=read_errors[endpoint][0])
         if method == 'GET' and endpoint in (reads or {}):
             return reads[endpoint], 200
         if no_api:
@@ -1231,7 +1235,7 @@ class TestARemovalWhoseAnswerIsLostIsReadBack:
         module, writes, stored = run_module(monkeypatch, {
             'type': 'scim', 'provider': 'jumpcloud', 'state': 'absent',
         }, stored={'scim': [SCIM]}, lost='DELETE')
-        assert module.requests[-1] == ('GET', '%s/%s' % (PATHS['scim'], SCIM['id']))
+        assert module.requests[-2:] == [('GET', '%s/%s' % (PATHS['scim'], SCIM['id'])), ('GET', PATHS['scim'])]
         assert module.fail_kwargs['changed'] is True
         assert module.fail_kwargs['status_code'] == -1
         assert 'was removed' in module.fail_kwargs['msg']
@@ -1307,7 +1311,7 @@ class TestARemovalThatFailsOnTheServer:
         assert 'store cleanup failed' in module.fail_kwargs['msg']
         assert 'was removed' in module.fail_kwargs['msg']
         assert module.fail_kwargs['integration']['id'] == SCIM['id']
-        assert module.requests[-1] == ('GET', '%s/%s' % (PATHS['scim'], SCIM['id']))
+        assert module.requests[-2:] == [('GET', '%s/%s' % (PATHS['scim'], SCIM['id'])), ('GET', PATHS['scim'])]
 
     def test_still_there_after_a_500_may_have_released_the_users_and_groups(self, monkeypatch):
         module, writes, stored = run_module(
@@ -1490,3 +1494,85 @@ class TestAListRowThatDoesNotSayEnough:
             reads={PATHS['okta_scim']: [{'id': 5, 'enabled': False, 'connector_id': 'conn-9'}]})
         assert module.fail_kwargs is None
         assert [w[0] for w in writes] == ['POST']
+
+
+BY_ID = '%s/1' % PATHS['scim']
+NOT_FOUND = {BY_ID: (404, 'integration not found')}
+
+
+class TestALookupThatSaysNotFoundWhileTheListHasIt:
+    """NetBird answers a lookup by id with 404 for any database error."""
+
+    def test_absent_does_not_report_it_gone(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'integration_id': 1, 'state': 'absent',
+        }, stored={'scim': [SCIM]}, read_errors=NOT_FOUND)
+        assert writes == []
+        assert module.exit_kwargs is None
+        assert module.fail_kwargs['changed'] is False
+        assert 'integration 1' in module.fail_kwargs['msg']
+        assert 'list' in module.fail_kwargs['msg']
+
+    def test_present_does_not_say_it_does_not_exist(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'integration_id': 1, 'enabled': False,
+        }, stored={'scim': [SCIM]}, read_errors=NOT_FOUND)
+        assert writes == []
+        assert 'does not exist' not in module.fail_kwargs['msg']
+        assert 'list' in module.fail_kwargs['msg']
+
+    def test_absent_from_both_reads_is_absent(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'integration_id': 1, 'state': 'absent',
+        }, stored={'scim': [dict(SCIM, id=2)]})
+        assert module.fail_kwargs is None
+        assert module.exit_kwargs['changed'] is False
+
+    def test_a_failed_removal_is_not_called_removed_while_the_list_has_it(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'state': 'absent',
+        }, stored={'scim': [SCIM]}, delete_error=(500, 'boom'), delete_keeps=True, read_errors=NOT_FOUND)
+        assert module.fail_kwargs['changed'] is True
+        assert 'was removed' not in module.fail_kwargs['msg']
+        assert 'may have been removed' in module.fail_kwargs['msg']
+
+    def test_a_failed_removal_is_removed_when_both_reads_agree(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'state': 'absent',
+        }, stored={'scim': [SCIM]}, delete_error=(500, 'boom'))
+        assert 'was removed' in module.fail_kwargs['msg']
+        assert module.requests[-1] == ('GET', PATHS['scim'])
+
+
+class TestADisableAfterACreateAnsweredWithNothing:
+
+    @pytest.mark.parametrize('answer', [None, '', {}])
+    def test_the_result_shows_it_disabled_with_its_token(self, monkeypatch, answer):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1', 'enabled': False,
+        }, answers={'update': answer})
+        assert module.fail_kwargs['integration']['enabled'] is False
+        assert module.fail_kwargs['integration']['id'] == 99
+        assert module.fail_kwargs['integration']['auth_token'] == TOKEN
+
+
+class TestACreateWhoseAnswerNeverCame:
+
+    @pytest.mark.parametrize('how', [{'lost': 'POST'}, {'create_error': (504, 'Gateway Timeout')}])
+    def test_it_says_the_integration_may_be_enabled_and_how_to_recover(self, monkeypatch, how):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1', 'enabled': False,
+        }, **how)
+        assert [w[0] for w in writes] == ['POST']
+        msg = module.fail_kwargs['msg']
+        assert module.fail_kwargs['changed'] is True
+        assert 'enabled' in msg
+        assert 'token' in msg
+        assert 'regenerate_token' in msg
+
+    def test_a_refused_create_says_nothing_of_the_kind(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1', 'enabled': False,
+        }, create_error=(400, 'prefix is required'))
+        assert module.fail_kwargs['changed'] is False
+        assert 'regenerate_token' not in module.fail_kwargs['msg']
