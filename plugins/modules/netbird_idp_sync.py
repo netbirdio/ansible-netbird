@@ -568,7 +568,10 @@ def run_module():
                     result['changed'] = True
                 if before_failing and not refused(e):
                     result['changed'] = True
-                    raise NetBirdAPIError("%s. %s" % (e, before_failing), status_code=e.status_code, response=e.response)
+                    noted = NetBirdAPIError("%s. %s" % (e, before_failing), status_code=e.status_code, response=e.response)
+                    # Still the same failure: callers ask it the same things.
+                    noted.maybe_applied = getattr(e, 'maybe_applied', False)
+                    raise noted
                 raise
 
         def removed(removed_id):

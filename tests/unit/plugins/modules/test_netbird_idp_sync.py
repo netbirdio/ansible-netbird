@@ -1221,6 +1221,26 @@ class TestWhichFailuresComeAfterTheServerChangedSomething:
         assert module.fail_kwargs['changed'] is False
 
 
+class TestARemovalWhoseAnswerIsLostIsReadBack:
+
+    def test_it_says_the_integration_was_removed(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'state': 'absent',
+        }, stored={'scim': [SCIM]}, lost='DELETE')
+        assert module.requests[-1] == ('GET', '%s/%s' % (PATHS['scim'], SCIM['id']))
+        assert module.fail_kwargs['changed'] is True
+        assert module.fail_kwargs['status_code'] == -1
+        assert 'was removed' in module.fail_kwargs['msg']
+        assert 'may have been applied' in module.fail_kwargs['msg']
+
+    def test_a_lost_disable_keeps_its_note_and_counts_as_changed(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'enabled': False,
+        }, stored={'scim': [SCIM]}, lost='PUT')
+        assert module.fail_kwargs['changed'] is True
+        assert 'users and groups' in module.fail_kwargs['msg']
+
+
 class TestAWriteThatWasNeverSent:
     """No connection, no change: nothing reached the server."""
 
