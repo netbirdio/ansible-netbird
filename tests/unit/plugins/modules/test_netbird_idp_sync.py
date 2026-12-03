@@ -33,6 +33,7 @@ from ansible_collections.community.ansible_netbird.plugins.module_utils.netbird_
     NetBirdAPI,
     NetBirdAPIError,
     NetBirdConnectionError,
+    NetBirdSSLError,
 )
 from ansible_collections.community.ansible_netbird.plugins.modules import netbird_idp_sync
 
@@ -100,7 +101,7 @@ def shown(item, plain_token=False):
 
 def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=None,
                token_only=False, token_error=None, no_api=False, answers=None, lost=None,
-               delete_error=None, delete_keeps=False, readback_error=None, create_error=None):
+               delete_error=None, delete_keeps=False, readback_error=None, create_error=None, unsent=None):
     """Drive netbird_idp_sync.main().
 
     ``stored`` maps a kind to the integrations the fake server holds. Returns
@@ -117,7 +118,8 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
     the token replacement. ``delete_error`` is ``(status, message)`` for a
     server that fails a removal after it removed the integration, or without
     removing it when ``delete_keeps`` is set. ``create_error`` is the same
-    for a create the server fails.
+    for a create the server fails. ``unsent`` is an exception raised for
+    every write in place of sending it.
     """
     answers = answers or {}
 
@@ -150,6 +152,8 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
 
     def fake_request(self, method, endpoint, data=None, params=None):
         requests.append((method, endpoint))
+        if unsent is not None and method != 'GET':
+            raise unsent
         if no_api:
             raise NetBirdAPIError('404 page not found', status_code=404)
         if endpoint in by_path:
@@ -1215,6 +1219,30 @@ class TestWhichFailuresComeAfterTheServerChangedSomething:
             monkeypatch, self.ABSENT, stored={'scim': [SCIM]}, delete_error=(404, 'integration not found'),
             delete_keeps=True)
         assert module.fail_kwargs['changed'] is False
+
+
+class TestAWriteThatWasNeverSent:
+    """No connection, no change: nothing reached the server."""
+
+    NEVER = [
+        NetBirdConnectionError('Failed to connect to API: Connection refused', status_code=-1),
+        NetBirdSSLError('SSL error: certificate verify failed', status_code=-1),
+    ]
+
+    @pytest.mark.parametrize('error', NEVER)
+    @pytest.mark.parametrize('params, stored', [
+        ({'type': 'scim', 'provider': 'jumpcloud', 'connector_id': 'conn-1'}, None),
+        ({'type': 'scim', 'provider': 'jumpcloud', 'enabled': False}, {'scim': [SCIM]}),
+        ({'type': 'scim', 'provider': 'jumpcloud', 'state': 'absent'}, {'scim': [SCIM]}),
+    ])
+    def test_it_is_no_change_and_claims_no_side_effect(self, monkeypatch, error, params, stored):
+        module, writes, left = run_module(monkeypatch, params, stored=stored, unsent=error)
+        assert module.exit_kwargs is None
+        assert module.fail_kwargs['changed'] is False
+        assert module.fail_kwargs['status_code'] == -1
+        assert 'service user' not in module.fail_kwargs['msg']
+        assert 'users and groups' not in module.fail_kwargs['msg']
+        assert [r[0] for r in module.requests].count('GET') == len(module.requests) - 1
 
 
 class TestACreateAnsweredWithoutTheTokenIsStillDisabled:

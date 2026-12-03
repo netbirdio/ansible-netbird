@@ -350,11 +350,15 @@ def refused(error):
     """Whether NetBird turned a write down before it did anything.
 
     It checks the token, the permission, the request and that the integration
-    exists first. Every other failure comes from a later step, also the 404
+    exists first. A connection that was never made counts as turned down. Every other failure comes from a later step, also the 404
     it answers when it cannot save an integration.
     """
     if error.status_code in (400, 401, 403, 429):
         return True
+    if error.status_code == -1:
+        # No answer at all. Only a connection lost after the request was
+        # sent can have reached the server.
+        return not getattr(error, 'maybe_applied', False)
     return error.status_code == 404 and 'integration not found' in str(error)
 
 
