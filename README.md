@@ -725,9 +725,13 @@ deleted and stays when the integration is removed.
 A sync removes the users and groups of any other integration of the same
 type, so the module refuses to create or enable an integration while another
 of its type is enabled, or while one of the other type is enabled on the same
-connector. NetBird enforces neither rule itself, so run every task that
-creates or enables an integration in an account one after another, whatever
-its type.
+connector. NetBird enforces neither rule itself, and it saves an integration
+whole on every change, so an update or a token replacement that overlaps
+another write can enable again an integration that was just disabled. Run
+every write to the IdP sync integrations of an account one after another,
+whatever its type and whatever it changes (create, enable, disable, prefixes,
+token, removal), including writes from other controllers, other API clients
+and the dashboard.
 
 On a server with the embedded identity provider, `connector_id` is
 required. It cannot be changed afterwards, and a SCIM and an Okta SCIM
