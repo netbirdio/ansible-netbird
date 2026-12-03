@@ -100,7 +100,7 @@ def shown(item, plain_token=False):
 
 def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=None,
                token_only=False, token_error=None, no_api=False, answers=None, lost=None,
-               delete_error=None, delete_keeps=False):
+               delete_error=None, delete_keeps=False, readback_error=None):
     """Drive netbird_idp_sync.main().
 
     ``stored`` maps a kind to the integrations the fake server holds. Returns
@@ -184,6 +184,8 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
                 return {'auth_token': NEW_TOKEN}, 200
             return shown(item, plain_token=True), 200
         kind = by_path['/'.join(parts[:-1])]
+        if method == 'GET' and readback_error and any(w[0] == 'DELETE' for w in writes):
+            raise NetBirdAPIError(readback_error[1], status_code=readback_error[0])
         item = find(kind, parts[-1])
         if method == 'GET':
             return shown(item), 200
@@ -1147,6 +1149,17 @@ class TestARemovalThatFailsOnTheServer:
         assert module.fail_kwargs['changed'] is False
         assert module.fail_kwargs['status_code'] == 500
         assert 'was removed' not in module.fail_kwargs['msg']
+
+    @pytest.mark.parametrize('readback', [(-1, 'connection lost'), (500, 'boom again')])
+    def test_a_read_back_that_fails_leaves_it_unknown_and_counts_as_a_change(self, monkeypatch, readback):
+        module, writes, stored = run_module(
+            monkeypatch, self.ABSENT, stored={'scim': [SCIM]}, delete_error=(500, 'store cleanup failed'),
+            readback_error=readback)
+        assert module.fail_kwargs['changed'] is True
+        assert module.fail_kwargs['status_code'] == 500
+        assert 'store cleanup failed' in module.fail_kwargs['msg']
+        assert 'may have been removed' in module.fail_kwargs['msg']
+        assert module.fail_kwargs['integration']['id'] == SCIM['id']
 
     def test_a_refusal_is_not_read_back(self, monkeypatch):
         module, writes, stored = run_module(

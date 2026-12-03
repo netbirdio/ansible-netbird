@@ -520,11 +520,11 @@ def run_module():
                 raise
 
         def removed(removed_id):
-            """Whether the server no longer has the integration."""
+            """Whether the server no longer has the integration; None when it cannot be told."""
             try:
                 api.get_idp_sync(kind, removed_id)
             except NetBirdAPIError as e:
-                return e.status_code == 404
+                return True if e.status_code == 404 else None
             return False
 
         if state == 'absent':
@@ -536,12 +536,17 @@ def run_module():
                     except NetBirdAPIError as e:
                         # The server removes the integration before it clears
                         # the integration's own data, and can fail there.
-                        if (e.status_code or 0) < 500 or not removed(existing['id']):
+                        if (e.status_code or 0) < 500:
                             raise
+                        gone = removed(existing['id'])
+                        if gone is False:
+                            raise
+                        # Not known to be there still, so it counts as changed.
                         result['changed'] = True
                         module.fail_json(
-                            msg="%s IdP sync integration %s was removed, but the server then failed: %s" % (
-                                label, existing['id'], e),
+                            msg="%s IdP sync integration %s %s, and the server failed: %s" % (
+                                label, existing['id'],
+                                'was removed' if gone else 'may have been removed (it could not be read back)', e),
                             status_code=e.status_code, response=e.response, **result)
                 result['changed'] = True
             module.exit_json(**result)
