@@ -298,3 +298,18 @@ class TestATlsFailureThatOpenUrlRaisesItself:
             api.post('/api/integrations/scim-idp/1/token')
         assert caught.value.maybe_applied is False
         assert 'may have been applied' not in str(caught.value)
+
+    def test_a_read_that_lost_its_answer_was_not_applied(self):
+        error = NetBirdConnectionError.after_sending('GET', '/api/x', socket.timeout('timed out'))
+        assert error.maybe_applied is False
+        assert error.status_code == -1
+        assert 'GET /api/x' in str(error)
+        assert 'may have been applied' not in str(error)
+
+    def test_a_get_whose_body_is_lost_is_a_connection_error_without_the_flag(self, monkeypatch):
+        monkeypatch.setattr(netbird_api, 'open_url', lambda *a, **kw: BrokenResponse(socket.timeout('timed out')))
+        api = NetBirdAPI(FakeModule(), 'https://nb.example.com', 'tok')
+        with pytest.raises(NetBirdConnectionError) as caught:
+            api.get('/api/integrations/scim-idp')
+        assert caught.value.maybe_applied is False
+        assert 'may have been applied' not in str(caught.value)

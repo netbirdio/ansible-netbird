@@ -211,14 +211,20 @@ class NetBirdConnectionError(NetBirdAPIError):
 
     @classmethod
     def after_sending(cls, method, endpoint, error, while_doing=''):
-        """The error for a request that failed once it was on its way."""
+        """The error for a request that failed once it was on its way.
+
+        Only a request that changes something can have been applied: a
+        read that lost its answer changed nothing.
+        """
+        writes = method.upper() != 'GET'
         lost = cls(
             f"Connection to the API was lost during {method} {endpoint}{while_doing}: "
-            f"{str(error) or type(error).__name__}. The request may have been applied",
+            f"{str(error) or type(error).__name__}"
+            + (". The request may have been applied" if writes else ""),
             status_code=-1,
             response=None,
         )
-        lost.maybe_applied = True
+        lost.maybe_applied = writes
         return lost
 
 

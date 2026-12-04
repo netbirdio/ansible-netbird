@@ -1,6 +1,6 @@
 bugfixes:
   - All modules - a timeout, a dropped connection, a TLS failure or a compressed answer that is cut short while the
-    answer of the API is read is now reported as a failed task with a connection error that says the request may have
+    answer of the API is read is now reported as a failed task with a connection error that says, for a request that changes something, that it may have
     been applied. It used to end the module with a Python traceback or with advice about certificates, which also lost
     the result of anything the task had already changed.
   - All modules - a TLS connection that breaks while the answer is awaited is reported as a lost connection after
