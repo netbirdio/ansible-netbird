@@ -33,6 +33,17 @@
   changed_when: "'already installed' not in _brew_install.stderr"
   when: _brew_netbird.rc != 0 or allow_homebrew_reinstall | bool
 
+# brew install leaves a formula that is already installed unlinked, so link it
+# again or netbird is no longer on PATH for the service steps.
+- name: Relink NetBird after the reinstall
+  ansible.builtin.command:
+    argv: [brew, link, netbirdio/tap/netbird]
+  register: _brew_link
+  changed_when: "'Already linked' not in (_brew_link.stdout ~ _brew_link.stderr)"
+  when:
+    - _brew_netbird.rc == 0
+    - allow_homebrew_reinstall | bool
+
 - name: Upgrade NetBird with Homebrew
   ansible.builtin.command:
     argv: [brew, upgrade, netbirdio/tap/netbird]

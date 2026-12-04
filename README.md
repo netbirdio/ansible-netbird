@@ -605,11 +605,11 @@ The `client` role installs the NetBird client from the official package reposito
 
 ```bash
 ansible-playbook -i inventory.ini community.ansible_netbird.install \
-  -e netbird_setup_key="$NETBIRD_SETUP_KEY" \
+  -e @netbird-secrets.yml --ask-vault-pass \
   -e netbird_setup_management_url=https://netbird.example.org
 ```
 
-See [docs/install.md](docs/install.md) for supported platforms and all variables.
+`netbird-secrets.yml` is an Ansible Vault file that sets `netbird_setup_key`, so the key never appears on the command line. See [docs/install.md](docs/install.md) for supported platforms and all variables.
 
 ## Config as Code (IaC Roles)
 

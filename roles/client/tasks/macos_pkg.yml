@@ -4,8 +4,11 @@
     path: /Library/Receipts/netbird.pkg
   register: _macos_receipt
 
+# tempfile does not support check mode, so the download is skipped there.
 - name: Install the NetBird package
-  when: not _macos_receipt.stat.exists or netbird_package_state == 'latest'
+  when:
+    - not _macos_receipt.stat.exists or netbird_package_state == 'latest'
+    - not ansible_check_mode
   block:
     - name: Create a private download directory
       ansible.builtin.tempfile:

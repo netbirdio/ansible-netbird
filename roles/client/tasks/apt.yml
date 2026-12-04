@@ -19,16 +19,18 @@
 
 # Staged in a private directory rather than a fixed /tmp path, for the same
 # reason install.sh does: a fixed name in a shared directory can be planted.
-- name: Create a private download directory
-  ansible.builtin.tempfile:
-    state: directory
-    prefix: netbird.
-  register: _apt_tmp
-  changed_when: false
-  become: true
-
+# tempfile does not support check mode, so the whole block is skipped there.
 - name: Install the NetBird repository key
+  when: not ansible_check_mode
   block:
+    - name: Create a private download directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: netbird.
+      register: _apt_tmp
+      changed_when: false
+      become: true
+
     - name: Download the NetBird repository key
       ansible.builtin.get_url:
         url: "{{ netbird_apt_key_url }}"
@@ -60,6 +62,7 @@
         state: absent
       changed_when: false
       become: true
+      when: _apt_tmp.path is defined
 
 - name: Configure the NetBird apt repository
   ansible.builtin.copy:

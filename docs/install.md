@@ -50,15 +50,29 @@ netbird up
 
 Pass a setup key to enroll hosts during installation. A reusable key lets you roll NetBird out to many hosts in one run.
 
+Store the key in a file encrypted with Ansible Vault rather than passing it with `-e netbird_setup_key=...`. Anything on the `ansible-playbook` command line is visible to other users on the controller in the process list while the playbook runs.
+
+```bash
+ansible-vault create netbird-secrets.yml
+```
+
+Add the key to the file:
+
+```yaml
+netbird_setup_key: YOUR-SETUP-KEY
+```
+
+Then pass the file as extra vars:
+
 ```bash
 ansible-playbook -i inventory.ini community.ansible_netbird.install \
-  -e netbird_setup_key="$NETBIRD_SETUP_KEY" \
+  -e @netbird-secrets.yml --ask-vault-pass \
   -e netbird_setup_management_url=https://netbird.example.org
 ```
 
-Leave out `netbird_setup_management_url` to use NetBird Cloud.
+Vaulted `group_vars` or `host_vars` files work too. Leave out `netbird_setup_management_url` to use NetBird Cloud. The management URL must use `https://`, since the setup key is sent to it. Plain `http://` is only accepted for a management server on the same host (`localhost`, `127.0.0.1` or `[::1]`).
 
-The key reaches `netbird up` through the `NB_SETUP_KEY` environment variable rather than the command line, so other users on the host cannot see it in the process list, and the tasks that handle it use `no_log`. Keep the key out of inventory files and source control; Ansible Vault works well.
+On the target host the key reaches `netbird up` through the `NB_SETUP_KEY` environment variable rather than the command line, so other users on the host cannot see it in the process list, and the tasks that handle it use `no_log`. Keep the key out of plain-text inventory files and source control.
 
 After `netbird up` the role waits for `netbird status` to report Management as connected and fails if it never does, because `netbird up` can exit successfully without logging in (for example when the management server's TLS certificate is not trusted).
 
@@ -116,7 +130,7 @@ ansible-playbook -i inventory.ini community.ansible_netbird.install -e force_pac
 | `start_netbird_service` | `true` | Start the service. Required for setup key enrollment. |
 | `enable_netbird_service` | `true` | Start the service at boot. |
 | `netbird_setup_key` | `""` | Setup key for unattended enrollment. |
-| `netbird_setup_management_url` | `""` | Management URL for a self-hosted server. |
+| `netbird_setup_management_url` | `""` | Management URL for a self-hosted server. Must be `https://` unless it points at the same host. |
 | `force_netbird_setup_key` | `false` | Enroll even when the client is already connected. |
 | `allow_existing_netbird` | `false` | Take over an install made some other way. |
 | `allow_homebrew_reinstall` | `false` | Allow the Homebrew stop, uninstall and unlink sequence. |
@@ -135,4 +149,4 @@ systemctl status netbird   # Linux
 
 ## Check Mode
 
-`--check` runs detection and status checks, but it cannot predict the package and service steps that depend on the repository being configured first. Do not treat it as a complete dry run.
+`--check` runs detection and status checks, but it cannot predict the package and service steps that depend on the repository being configured first. On a host that already has NetBird from this role it reports what would change. On a new host it stops at the package install step, because the NetBird repository is not configured in check mode. Do not treat it as a complete dry run.
