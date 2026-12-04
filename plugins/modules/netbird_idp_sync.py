@@ -511,6 +511,9 @@ def run_module():
         module.exit_json(**result)
 
     except NetBirdAPIError as e:
+        if e.maybe_applied:
+            # The request was sent and its answer lost, so it may have been carried out.
+            result['changed'] = True
         module.fail_json(msg=str(e), status_code=e.status_code, response=e.response, **result)
 
 

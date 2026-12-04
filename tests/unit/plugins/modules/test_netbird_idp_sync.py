@@ -109,8 +109,9 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
     ``token_error`` the same for token replacement. ``token_only`` makes the
     token call answer with the token alone, as the API reference describes.
     ``no_api`` is a server that does not have these endpoints at all.
-    ``lost`` names a method (``PUT``, ``POST``) whose answer is lost on the
-    way back, after the server applied the request. ``create_error`` is
+    ``lost`` names a method (``PUT``, ``POST``, ``DELETE``, or ``TOKEN`` for
+    the token replacement) whose answer is lost on the way back, after the
+    server applied the request. ``create_error`` is
     ``(status, message)`` for a create the server fails.
     """
 
@@ -171,6 +172,7 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
             if token_error:
                 raise NetBirdAPIError(token_error[1], status_code=token_error[0])
             item['auth_token'] = NEW_TOKEN
+            maybe_lost('TOKEN', endpoint)
             if token_only:
                 return {'auth_token': NEW_TOKEN}, 200
             return shown(item, plain_token=True), 200
@@ -187,6 +189,7 @@ def run_module(monkeypatch, params, stored=None, check_mode=False, put_error=Non
             return shown(item), 200
         assert method == 'DELETE', method
         stored[kind].remove(item)
+        maybe_lost(method, endpoint)
         return {}, 200
 
     monkeypatch.setattr(netbird_idp_sync, 'AnsibleModule', module_factory)
@@ -1004,3 +1007,25 @@ class TestACreateWhoseAnswerNeverCame:
         }, create_error=(400, 'prefix is required'))
         assert module.fail_kwargs['changed'] is False
         assert 'regenerate_token' not in module.fail_kwargs['msg']
+
+
+class TestAWriteWhoseAnswerIsLost:
+    """The request was sent, so the task counts as changed."""
+
+    @pytest.mark.parametrize('params, lost', [
+        ({'type': 'scim', 'provider': 'jumpcloud', 'regenerate_token': True}, 'TOKEN'),
+        ({'type': 'scim', 'provider': 'jumpcloud', 'enabled': False}, 'PUT'),
+        ({'type': 'scim', 'provider': 'jumpcloud', 'state': 'absent'}, 'DELETE'),
+    ])
+    def test_it_fails_as_changed(self, monkeypatch, params, lost):
+        module, writes, stored = run_module(monkeypatch, params, stored={'scim': [SCIM]}, lost=lost)
+        assert module.exit_kwargs is None
+        assert len(writes) == 1
+        assert module.fail_kwargs['changed'] is True
+        assert 'may have been applied' in module.fail_kwargs['msg']
+
+    def test_a_request_the_server_refuses_is_no_change(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'regenerate_token': True,
+        }, stored={'scim': [SCIM]}, token_error=(403, 'permission denied'))
+        assert module.fail_kwargs['changed'] is False
