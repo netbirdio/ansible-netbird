@@ -20,11 +20,13 @@
       - force_package_manager in ['', 'apt', 'dnf', 'yum', 'rpm-ostree', 'brew', 'pkg']
       - netbird_package_state in ['present', 'latest']
       # The setup key is sent to this URL, so plain HTTP is only allowed to
-      # a management server on the same host.
+      # a management server on the same host. The whole authority must be a
+      # loopback host and an optional port, so user information such as
+      # http://localhost:80@example.org cannot pass as localhost.
       - >-
         netbird_setup_management_url | length == 0
         or netbird_setup_management_url is match('https://')
-        or netbird_setup_management_url is match('http://(localhost|127\.0\.0\.1|\[::1\])(:|/|$)')
+        or netbird_setup_management_url is match('http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?(/|$)')
     fail_msg: >-
       force_package_manager must be empty or one of apt, dnf, yum, rpm-ostree, brew, pkg;
       netbird_package_state must be present or latest; netbird_setup_management_url must
