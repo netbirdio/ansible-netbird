@@ -168,15 +168,18 @@
     # small set of checks that are unambiguous and API-version-stable: policy
     # rule ports / port_ranges (ints in 1-65535, start <= end) and setup-key
     # expires_in (>= 0; 0 = never expires). This notably catches inverted port
-    # ranges, which the NetBird API itself accepts silently. CIDR / DNS-record
-    # / posture-check value validation is intentionally left to the API
+    # ranges, which the NetBird API itself accepts silently. A network resource
+    # name declared twice is caught here too: the server refuses the second
+    # resource, which would stop the apply after the first was written. CIDR /
+    # DNS-record / posture-check value validation is intentionally left to the API
     # (reimplementing those rules risks rejecting configs the API would accept).
     # =====================================================================
     - name: "Pre-flight: collect invalid field values"
       ansible.builtin.set_fact:
         _pf_value_problems: >-
           {{ netbird_policies | default([])
-             | community.ansible_netbird.netbird_value_problems(setup_keys=netbird_setup_keys | default([])) }}
+             | community.ansible_netbird.netbird_value_problems(
+                 setup_keys=netbird_setup_keys | default([]), networks=netbird_networks | default([])) }}
 
     - name: "Pre-flight: fail fast on invalid field values (no changes applied)"
       ansible.builtin.assert:
@@ -234,6 +237,16 @@
     # keeps items with no 'state' key without ever evaluating an equality test
     # against an undefined attribute (which raises 'dict object has no attribute
     # state' under Ansible's strict undefined handling).
+    # A rule's source_resource / destination_resource may name a network
+    # resource. The resources are fetched only when a rule does.
+    - name: "Pre-flight: collect network resource names that policy rules refer to"
+      ansible.builtin.set_fact:
+        _pf_resource_refs: "{{ netbird_policies | default([]) | community.ansible_netbird.netbird_resource_refs }}"
+
+    - name: "Pre-flight: fetch current network resources"
+      ansible.builtin.include_tasks: network_resources.yml
+      when: _pf_resource_refs | length > 0
+
     - name: "Pre-flight: collect names this run will create"
       ansible.builtin.set_fact:
         _pf_created_groups: >-
@@ -260,6 +273,18 @@
         _pf_peer_ids: >-
           {{ dict(_pf_peers.data | map(attribute='hostname') | zip(_pf_peers.data | map(attribute='id')))
              | combine(dict(_pf_peers.data | map(attribute='name') | zip(_pf_peers.data | map(attribute='id')))) }}
+        # Resource name -> IDs, as the account will be once the config's
+        # networks are applied, which is when the policies are resolved. A
+        # resource they declare under a new name is a valid reference; one
+        # they remove is not, or the apply would fail after removing it.
+        _pf_resource_ids: >-
+          {{ _network_resources | default([])
+             | community.ansible_netbird.netbird_resource_ids(declared=netbird_networks | default([])) }}
+        # The same for the preview, without the resources still to be
+        # created: a rule naming one of those will change.
+        _pf_kept_resource_ids: >-
+          {{ _network_resources | default([])
+             | community.ansible_netbird.netbird_resource_ids(declared=netbird_networks | default([]), created=false) }}
         _pf_an_provider_ids: >-
           {{ dict(_pf_created_an_providers | zip(_pf_created_an_providers)) }}
         _pf_an_guardrail_ids: >-
@@ -268,7 +293,7 @@
     - name: "Pre-flight: collect unresolved references"
       ansible.builtin.set_fact:
         _pf_missing: >-
-          {{ (netbird_policies | default([]) | community.ansible_netbird.netbird_missing_refs('policy', group_ids=_pf_group_ids, posture_check_ids=_pf_posture_ids, peer_ids=_pf_peer_ids))
+          {{ (netbird_policies | default([]) | community.ansible_netbird.netbird_missing_refs('policy', group_ids=_pf_group_ids, posture_check_ids=_pf_posture_ids, peer_ids=_pf_peer_ids, resource_ids=_pf_resource_ids))
              + (netbird_networks | default([]) | community.ansible_netbird.netbird_missing_refs('network', group_ids=_pf_group_ids, peer_ids=_pf_peer_ids))
              + (netbird_setup_keys | default([]) | community.ansible_netbird.netbird_missing_refs('setup_key', group_ids=_pf_group_ids))
              + (netbird_dns_nameserver_groups | default([]) | community.ansible_netbird.netbird_missing_refs('dns_nameserver_group', group_ids=_pf_group_ids))
@@ -291,8 +316,8 @@
           Pre-flight validation failed — NO changes were applied.
 
           The following references in your config do not match any group, posture
-          check, or peer that exists in the NetBird control plane, and are not
-          defined in your config files either:
+          check, peer, or network resource that exists in the NetBird control plane,
+          and are not defined in your config files either:
           {% for m in _pf_missing %}
             - {{ m.kind }} '{{ m.name }}' (in {{ m.context }})
           {% endfor %}
@@ -489,9 +514,10 @@
         - commit | bool
         - netbird_setup_keys | default([]) | length > 0
 
-    - name: Resolve group/peer/posture-check names to IDs
+    # Policies are resolved just before they are applied (step 9): a rule may
+    # name a network resource that step 7 creates.
+    - name: Resolve group/peer names to IDs in networks
       ansible.builtin.set_fact:
-        _resolved_policies: "{{ netbird_policies | default([]) | community.ansible_netbird.netbird_resolve_ids('policy', group_ids=group_ids, posture_check_ids=posture_check_ids, peer_ids=peer_ids) }}"
         _resolved_networks: "{{ netbird_networks | default([]) | community.ansible_netbird.netbird_resolve_ids('network', group_ids=group_ids, peer_ids=peer_ids) }}"
       when: commit | bool
 
@@ -593,6 +619,8 @@
       when:
         - not commit | bool
         - api_networks.data | default([]) | length > 0
+        # Pre-flight has read them already when a policy rule names one.
+        - _pf_resource_refs | length == 0
 
     - name: Fetch current DNS zones
       community.ansible_netbird.netbird_info:
@@ -799,7 +827,24 @@
         - commit | bool
         - netbird_services | default([]) | length > 0
 
-    # --- 9. Policies (depend on groups + posture checks) ---
+    # --- 9. Policies (depend on groups, posture checks and network resources) ---
+    # Fetched again here, not reused from pre-flight: the resources created in
+    # step 7 only now have IDs.
+    - name: Fetch network resources for policy rules that name one
+      ansible.builtin.include_tasks: network_resources.yml
+      when:
+        - commit | bool
+        - _pf_resource_refs | length > 0
+
+    - name: Resolve group/peer/posture-check/network resource names to IDs in policies
+      ansible.builtin.set_fact:
+        _resolved_policies: >-
+          {{ netbird_policies | default([])
+             | community.ansible_netbird.netbird_resolve_ids(
+                 'policy', group_ids=group_ids, posture_check_ids=posture_check_ids, peer_ids=peer_ids,
+                 resource_ids=_network_resources | default([]) | community.ansible_netbird.netbird_resource_ids) }}
+      when: commit | bool
+
     - name: Manage policies
       community.ansible_netbird.netbird_policy:
         name: "{{ item.name }}"

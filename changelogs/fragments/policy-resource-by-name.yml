@@ -1,0 +1,16 @@
+minor_changes:
+  - export role - a policy rule's ``source_resource`` / ``destination_resource`` that is a network resource is
+    exported by name, like a peer. A resource with no name, or that shares its name with another, is still exported
+    by ID (https://github.com/netbirdio/ansible-netbird/issues/127).
+  - configure role - a policy rule's ``source_resource`` / ``destination_resource`` may name a network resource
+    (``name`` with ``type`` ``host``, ``subnet`` or ``domain``). The name is resolved to the resource ID after the
+    networks are applied, so a rule can point at a resource the same run creates. A name that no resource has,
+    that more than one has, or whose resource the same run removes fails the pre-flight check, and the preview
+    compares the resolved ID
+    (https://github.com/netbirdio/ansible-netbird/issues/127).
+  - configure role - a network resource name declared more than once in the config's networks fails the pre-flight
+    check. The server refuses a second resource with the same name, which stopped the apply partway
+    (https://github.com/netbirdio/ansible-netbird/issues/127).
+  - configure role - the rules of a policy whose ``state`` is ``absent`` are no longer resolved or checked. A policy
+    could not be removed while one of its rules still referred to something that no longer existed
+    (https://github.com/netbirdio/ansible-netbird/issues/127).

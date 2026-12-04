@@ -387,16 +387,25 @@ def _compare_dns(current, desired, group_ids):
 _RULE_VALUE_FIELDS = frozenset(('name', 'enabled', 'bidirectional', 'protocol', 'action'))
 
 
-def _resolve_peer_resource(resource, peer_ids):
-    """Turn a config rule's ``{name, type: peer}`` into the ``{id, type}`` an apply sends."""
-    if (isinstance(resource, dict) and resource.get('type') == 'peer'
-            and 'name' in resource and 'id' not in resource):
-        name = resource['name']
+def _resolve_resource(resource, peer_ids, resource_ids):
+    """Turn a config rule's ``{name, type}`` into the ``{id, type}`` an apply sends.
+
+    A peer name is read from ``peer_ids``, any other type from
+    ``resource_ids`` (network resource name -> the IDs that carry it). A
+    resource name with no single ID is kept apart from every ID, so a
+    reference to something that does not exist yet shows as a change even
+    when the name reads like the ID the rule has now.
+    """
+    if not isinstance(resource, dict) or 'name' not in resource or resource.get('id'):
+        return resource
+    name = resource['name']
+    if resource.get('type') == 'peer':
         return {'id': peer_ids.get(name, name), 'type': 'peer'}
-    return resource
+    ids = resource_ids.get(str(name).strip()) or []
+    return {'id': ids[0] if len(ids) == 1 else ('name', name), 'type': resource.get('type')}
 
 
-def _desired_rule(rule, group_ids, peer_ids):
+def _desired_rule(rule, group_ids, peer_ids, resource_ids):
     """A config rule as ``netbird_policy`` receives it from the configure role.
 
     The role resolves group and peer names to IDs and drops empty group lists
@@ -439,7 +448,7 @@ def _desired_rule(rule, group_ids, peer_ids):
         result['port_ranges'] = ranges
     for field in ('source_resource', 'destination_resource'):
         if field in result:
-            result[field] = _resolve_peer_resource(result[field], peer_ids)
+            result[field] = _resolve_resource(result[field], peer_ids, resource_ids)
     if isinstance(result.get('authorized_groups'), dict):
         groups = list(result['authorized_groups'])
         result['authorized_groups'] = dict(zip(
@@ -448,14 +457,14 @@ def _desired_rule(rule, group_ids, peer_ids):
     return result
 
 
-def _compare_rules(current_rules, desired_rules, group_ids, peer_ids):
+def _compare_rules(current_rules, desired_rules, group_ids, peer_ids, resource_ids):
     """Compare a policy's rules the way ``netbird_policy`` does.
 
     Rules are paired in name order and compared on the fields the module
     compares, with the module's own normalization.
     """
     current_rules = [r for r in (current_rules or []) if isinstance(r, dict)]
-    desired_rules = [_desired_rule(r, group_ids, peer_ids)
+    desired_rules = [_desired_rule(r, group_ids, peer_ids, resource_ids)
                      for r in desired_rules if isinstance(r, dict)]
     if len(current_rules) != len(desired_rules):
         return ['rules: {0} \u2192 {1}'.format(len(current_rules), len(desired_rules))]
@@ -484,7 +493,8 @@ def _compare_rules(current_rules, desired_rules, group_ids, peer_ids):
     return diffs
 
 
-def _compare_policy(current, desired, group_ids=None, posture_check_ids=None, peer_ids=None):
+def _compare_policy(current, desired, group_ids=None, posture_check_ids=None, peer_ids=None,
+                    resource_ids=None):
     """Compare a single policy and return list of change descriptions.
 
     Follows what the configure role passes to ``netbird_policy``: enabled
@@ -494,6 +504,7 @@ def _compare_policy(current, desired, group_ids=None, posture_check_ids=None, pe
     group_ids = group_ids or {}
     posture_check_ids = posture_check_ids or {}
     peer_ids = peer_ids or {}
+    resource_ids = resource_ids or {}
     diffs = []
 
     if _description_changed(current, desired):
@@ -517,7 +528,8 @@ def _compare_policy(current, desired, group_ids=None, posture_check_ids=None, pe
             diffs.append('source_posture_checks changed')
 
     if isinstance(desired.get('rules'), list):
-        diffs.extend(_compare_rules(current.get('rules'), desired['rules'], group_ids, peer_ids))
+        diffs.extend(_compare_rules(current.get('rules'), desired['rules'], group_ids, peer_ids,
+                                    resource_ids))
 
     return diffs
 
@@ -957,7 +969,7 @@ def netbird_diff(desired_list, current_map, resource_type='simple', **kwargs):
             agent-network type, or 'simple'. Each named type is compared on
             the fields the configure role applies. 'simple' only tells
             whether an item exists.
-        **kwargs: peer_ids, peer_id_name, group_ids, posture_check_ids,
+        **kwargs: peer_ids, peer_id_name, group_ids, posture_check_ids, resource_ids,
             protected, key_field
 
     Returns:
@@ -974,6 +986,7 @@ def netbird_diff(desired_list, current_map, resource_type='simple', **kwargs):
     posture_check_ids = kwargs.get('posture_check_ids') or {}
     provider_ids = kwargs.get('provider_ids') or {}
     guardrail_ids = kwargs.get('guardrail_ids') or {}
+    resource_ids = kwargs.get('resource_ids') or {}
     protected = kwargs.get('protected') or []
     key_field = kwargs.get('key_field')
 
@@ -1001,7 +1014,8 @@ def netbird_diff(desired_list, current_map, resource_type='simple', **kwargs):
         elif resource_type == 'dns':
             diffs = _compare_dns(current, desired, group_ids)
         elif resource_type == 'policy':
-            diffs = _compare_policy(current, desired, group_ids, posture_check_ids, peer_ids)
+            diffs = _compare_policy(current, desired, group_ids, posture_check_ids, peer_ids,
+                                    resource_ids)
         elif resource_type == 'group':
             diffs = _compare_group(current, desired)
         elif resource_type == 'posture_check':

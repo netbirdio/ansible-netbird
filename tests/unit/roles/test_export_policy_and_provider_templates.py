@@ -19,6 +19,7 @@ __metaclass__ = type
 
 import os
 
+import pytest
 import yaml
 
 from ansible.parsing.dataloader import DataLoader
@@ -134,3 +135,88 @@ class TestProviderExtraValues:
         assert 'extra_values' not in export_provider()
         assert 'extra_values' not in export_provider(extra_values={})
         assert 'extra_values' not in export_provider(extra_values=None)
+
+
+NETWORKS = [
+    {'id': 'net-1', 'name': 'office', 'resources': [
+        {'id': 'res-1', 'name': 'intranet', 'type': 'host', 'address': '10.0.0.5/32'},
+        {'id': 'res-2', 'name': 'wiki: internal', 'type': 'domain', 'address': 'wiki.example.com'},
+        {'id': 'res-3', 'name': 'twin', 'type': 'host', 'address': '10.0.0.6/32'},
+        {'id': 'res-5', 'name': 'res-1', 'type': 'host', 'address': '10.0.0.8/32'},
+    ]},
+    {'id': 'net-2', 'name': 'lab', 'resources': [
+        {'id': 'res-4', 'name': 'twin', 'type': 'host', 'address': '10.9.0.6/32'},
+    ]},
+    {'id': 'net-3', 'name': 'empty', 'resources': None},
+]
+
+
+def export_resource_rule(field, ref, **variables):
+    rule = {
+        'id': 'rule-1', 'name': 'web', 'enabled': True, 'action': 'accept',
+        'bidirectional': False, 'protocol': 'tcp', 'ports': ['443'],
+        'sources': [{'id': 'g-devs', 'name': 'devs'}],
+        'destinations': [{'id': 'g-servers', 'name': 'servers'}],
+    }
+    rule['sources' if field == 'sourceResource' else 'destinations'] = None
+    rule[field] = ref
+    policy = {'id': 'pol-1', 'name': 'web-access', 'description': '', 'enabled': True,
+              'source_posture_checks': [], 'rules': [rule]}
+    values = {
+        'policies_data': {'data': [policy]},
+        'group_id_map': {'g-devs': 'devs', 'g-servers': 'servers'},
+        'posture_check_id_map': {},
+        'peer_id_map': {'peer-1': 'gateway'},
+        'networks_enriched': NETWORKS,
+    }
+    values.update(variables)
+    exported = render('access_control/policies.yml.j2', values)
+    return exported['netbird_policies'][0]['rules'][0]
+
+
+class TestPolicyNetworkResourceByName:
+    """A rule's network resource is written by name: its ID differs between accounts."""
+
+    def test_destination_resource_is_written_by_name(self):
+        rule = export_resource_rule('destinationResource', {'id': 'res-1', 'type': 'host'})
+        assert rule['destination_resource'] == {'name': 'intranet', 'type': 'host'}
+        assert 'destinations' not in rule
+
+    def test_source_resource_is_written_by_name(self):
+        rule = export_resource_rule('sourceResource', {'id': 'res-1', 'type': 'host'})
+        assert rule['source_resource'] == {'name': 'intranet', 'type': 'host'}
+
+    def test_a_name_that_needs_quoting(self):
+        rule = export_resource_rule('destinationResource', {'id': 'res-2', 'type': 'domain'})
+        assert rule['destination_resource'] == {'name': 'wiki: internal', 'type': 'domain'}
+
+    def test_a_resource_the_export_does_not_know_keeps_its_id(self):
+        rule = export_resource_rule('destinationResource', {'id': 'res-gone', 'type': 'subnet'})
+        assert rule['destination_resource'] == {'id': 'res-gone', 'type': 'subnet'}
+
+    def test_resources_that_share_a_name_keep_their_ids(self):
+        rule = export_resource_rule('destinationResource', {'id': 'res-4', 'type': 'host'})
+        assert rule['destination_resource'] == {'id': 'res-4', 'type': 'host'}
+
+    def test_a_resource_named_like_another_resources_id_is_written_by_name(self):
+        # A name is only ever looked up among names, so 'res-1' means the
+        # resource called that, not the one with that ID.
+        rule = export_resource_rule('destinationResource', {'id': 'res-5', 'type': 'host'})
+        assert rule['destination_resource'] == {'name': 'res-1', 'type': 'host'}
+
+    @pytest.mark.parametrize('field, key', [
+        ('destinationResource', 'destination_resource'), ('sourceResource', 'source_resource')])
+    def test_a_name_outside_ascii_is_read_back_as_written(self, field, key):
+        networks = [{'id': 'net-1', 'name': 'office', 'resources': [
+            {'id': 'res-1', 'name': u'intranet \U0001F6DC caf\u00e9', 'type': 'host'}]}]
+        rule = export_resource_rule(field, {'id': 'res-1', 'type': 'host'}, networks_enriched=networks)
+        assert rule[key] == {'name': u'intranet \U0001F6DC caf\u00e9', 'type': 'host'}
+
+    def test_an_account_with_no_networks(self):
+        rule = export_resource_rule('destinationResource', {'id': 'res-1', 'type': 'host'},
+                                    networks_enriched=[])
+        assert rule['destination_resource'] == {'id': 'res-1', 'type': 'host'}
+
+    def test_a_peer_is_still_written_by_peer_name(self):
+        rule = export_resource_rule('destinationResource', {'id': 'peer-1', 'type': 'peer'})
+        assert rule['destination_resource'] == {'name': 'gateway', 'type': 'peer'}
