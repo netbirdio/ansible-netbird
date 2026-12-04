@@ -59,32 +59,57 @@ def _resolve_setup_key(sk, group_ids, missing=None):
     return result
 
 
-def _resolve_resource_ref(resource, peer_ids, context='', missing=None):
-    """Resolve {name, type: peer} to {id, type: peer} using peer_ids map.
+def _ids_named(resource_ids, name):
+    """The IDs a resource name stands for: none, one, or several."""
+    ids = (resource_ids or {}).get(name)
+    if ids is None:
+        return []
+    if isinstance(ids, (list, tuple)):
+        return list(ids)
+    return [ids]
 
-    Non-peer resources (host/domain/subnet) pass through unchanged since their
-    IDs in exported YAML are already concrete API IDs.
 
-    Raises AnsibleFilterError if a peer name cannot be resolved to an ID, or
-    appends to ``missing`` when collecting (see ``_resolve_names``).
+def _resolve_resource_ref(resource, peer_ids, resource_ids=None, context='', missing=None):
+    """Resolve a rule's ``{name, type}`` resource reference to ``{id, type}``.
+
+    A peer name is looked up in ``peer_ids``, any other type (host, subnet,
+    domain) in ``resource_ids``, which maps a network resource name to its ID
+    or to the list of IDs that carry the name. A reference that states an
+    ``id`` keeps it, and a ``name`` given beside it is dropped.
+
+    Raises AnsibleFilterError if a name cannot be resolved to an ID, or
+    appends to ``missing`` when collecting (see ``_resolve_names``). A name
+    that several network resources carry always raises: picking one would
+    point the rule at a resource the config did not choose.
     """
-    if not isinstance(resource, dict):
+    if not isinstance(resource, dict) or 'name' not in resource:
         return resource
-    if resource.get('type') == 'peer' and 'name' in resource and 'id' not in resource:
-        name = resource['name']
+    ref = dict((key, value) for key, value in resource.items() if key != 'name')
+    if resource.get('id'):
+        return ref
+    name = resource['name']
+    if resource.get('type') == 'peer':
+        kind, ids = 'peer', _ids_named(peer_ids, name)
         known_ids = set(peer_ids.values())
-        if name in peer_ids:
-            return {'id': peer_ids[name], 'type': 'peer'}
-        if name in known_ids:
-            return {'id': name, 'type': 'peer'}
-        if missing is not None:
-            missing.append({'kind': 'peer', 'name': name, 'context': context})
-            return resource
+    else:
+        kind, ids = 'network resource', _ids_named(resource_ids, name)
+        known_ids = set(i for known in (resource_ids or {}) for i in _ids_named(resource_ids, known))
+    if len(ids) > 1:
         raise AnsibleFilterError(
-            "Unknown peer '%s'%s. It is neither a known peer name nor an "
-            "existing peer ID." % (name, (" in " + context) if context else '')
-        )
-    return resource
+            "%s: %d network resources are named '%s', so the name does not "
+            "say which one is meant. Refer to the resource by 'id' instead."
+            % (context or 'resource reference', len(ids), name))
+    if ids:
+        return dict(ref, id=ids[0])
+    if name in known_ids:
+        return dict(ref, id=name)
+    if missing is not None:
+        missing.append({'kind': kind, 'name': name, 'context': context})
+        return resource
+    raise AnsibleFilterError(
+        "Unknown %s '%s'%s. It is neither a known %s name nor an "
+        "existing %s ID." % (kind, name, (" in " + context) if context else '', kind, kind)
+    )
 
 
 def _resolve_peer_id(peer_ref, peer_ids, context='', missing=None):
@@ -105,8 +130,9 @@ def _resolve_peer_id(peer_ref, peer_ids, context='', missing=None):
     )
 
 
-def _resolve_policy(policy, group_ids, posture_check_ids, peer_ids=None, missing=None):
-    """Resolve a single policy's group, posture check, and peer references."""
+def _resolve_policy(policy, group_ids, posture_check_ids, peer_ids=None, missing=None,
+                    resource_ids=None):
+    """Resolve a single policy's group, posture check, peer and network resource references."""
     peer_ids = peer_ids or {}
     result = dict(policy)
     policy_name = policy.get('name', '<unnamed>')
@@ -152,13 +178,13 @@ def _resolve_policy(policy, group_ids, posture_check_ids, peer_ids=None, missing
                 resolved_rule.pop('destinations', None)
             if rule.get('source_resource') is not None:
                 resolved_rule['source_resource'] = _resolve_resource_ref(
-                    rule['source_resource'], peer_ids,
+                    rule['source_resource'], peer_ids, resource_ids,
                     context="policy '%s' rule '%s' source_resource" % (policy_name, rule_name),
                     missing=missing,
                 )
             if rule.get('destination_resource') is not None:
                 resolved_rule['destination_resource'] = _resolve_resource_ref(
-                    rule['destination_resource'], peer_ids,
+                    rule['destination_resource'], peer_ids, resource_ids,
                     context="policy '%s' rule '%s' destination_resource" % (policy_name, rule_name),
                     missing=missing,
                 )
@@ -356,7 +382,8 @@ def _dispatch_resolve(item, resource_type, group_ids, peer_ids, posture_check_id
     if resource_type == 'setup_key':
         return _resolve_setup_key(item, group_ids, missing=missing)
     if resource_type == 'policy':
-        return _resolve_policy(item, group_ids, posture_check_ids, peer_ids, missing=missing)
+        return _resolve_policy(item, group_ids, posture_check_ids, peer_ids, missing=missing,
+                               resource_ids=kwargs.get('resource_ids'))
     if resource_type == 'network':
         return _resolve_network(item, group_ids, peer_ids, missing=missing)
     if resource_type == 'dns_nameserver_group':
@@ -399,6 +426,7 @@ def netbird_resolve_ids(resource_list, resource_type, **kwargs):
     posture_check_ids = kwargs.get('posture_check_ids') or {}
     provider_ids = kwargs.get('provider_ids') or {}
     guardrail_ids = kwargs.get('guardrail_ids') or {}
+    resource_ids = kwargs.get('resource_ids') or {}
 
     result = []
     for item in resource_list:
@@ -407,7 +435,8 @@ def netbird_resolve_ids(resource_list, resource_type, **kwargs):
             continue
         result.append(_dispatch_resolve(
             item, resource_type, group_ids, peer_ids, posture_check_ids,
-            provider_ids=provider_ids, guardrail_ids=guardrail_ids))
+            provider_ids=provider_ids, guardrail_ids=guardrail_ids,
+            resource_ids=resource_ids))
 
     return result
 
@@ -435,6 +464,7 @@ def netbird_missing_refs(resource_list, resource_type, **kwargs):
     posture_check_ids = kwargs.get('posture_check_ids') or {}
     provider_ids = kwargs.get('provider_ids') or {}
     guardrail_ids = kwargs.get('guardrail_ids') or {}
+    resource_ids = kwargs.get('resource_ids') or {}
 
     missing = []
     for item in resource_list:
@@ -442,7 +472,8 @@ def netbird_missing_refs(resource_list, resource_type, **kwargs):
             continue
         _dispatch_resolve(
             item, resource_type, group_ids, peer_ids, posture_check_ids, missing=missing,
-            provider_ids=provider_ids, guardrail_ids=guardrail_ids)
+            provider_ids=provider_ids, guardrail_ids=guardrail_ids,
+            resource_ids=resource_ids)
 
     return missing
 
@@ -477,6 +508,67 @@ def netbird_missing_names(name_list, id_map, kind='group', context=''):
     return missing
 
 
+def _declared_resources(networks):
+    """Yield ``(network name, resource name)`` for named resources a config keeps.
+
+    A network declared ``state: absent`` is removed by the apply, so its
+    resources are not counted.
+    """
+    for network in networks or []:
+        if not isinstance(network, dict) or network.get('state') == 'absent':
+            continue
+        for resource in network.get('resources') or []:
+            if isinstance(resource, dict) and resource.get('name'):
+                yield network.get('name', '<unnamed>'), resource['name']
+
+
+def netbird_resource_ids(resources, declared=None):
+    """Map each network resource name to the IDs of the resources that carry it.
+
+    Args:
+        resources: network resource dicts as the API lists them, from every
+            network of the account
+        declared: the config's networks. A resource one of them declares
+            under a name that does not exist yet is added with the name
+            standing in for its ID, so a pre-flight check accepts a reference
+            to a resource the same run creates.
+
+    Returns:
+        dict of name -> list of IDs. The server keeps resource names unique in
+        an account, so the list has one entry; more than one means the name
+        cannot be used as a reference.
+    """
+    ids = {}
+    for resource in resources or []:
+        if isinstance(resource, dict) and resource.get('name') and resource.get('id'):
+            ids.setdefault(resource['name'], []).append(resource['id'])
+    for _network, name in _declared_resources(declared):
+        ids.setdefault(name, [name])
+    return ids
+
+
+def netbird_resource_refs(policies):
+    """List the network resource names that policy rules refer to, each once.
+
+    Peer references and references by ID are not listed. An empty result
+    means the network resources do not have to be fetched to resolve the
+    policies.
+    """
+    names = []
+    for policy in policies or []:
+        if not isinstance(policy, dict):
+            continue
+        for rule in policy.get('rules') or []:
+            if not isinstance(rule, dict):
+                continue
+            for field in ('source_resource', 'destination_resource'):
+                ref = rule.get(field)
+                if (isinstance(ref, dict) and ref.get('name') and not ref.get('id')
+                        and ref.get('type') != 'peer' and ref['name'] not in names):
+                    names.append(ref['name'])
+    return names
+
+
 def _as_port_int(value):
     """Coerce a port value to int, or None if it isn't an integer."""
     try:
@@ -500,7 +592,7 @@ def _port_list(value):
     return [value]
 
 
-def netbird_value_problems(policies, setup_keys=None):
+def netbird_value_problems(policies, setup_keys=None, networks=None):
     """Collect structurally-invalid field VALUES without raising.
 
     A pre-flight companion to ``netbird_missing_refs`` for the small set of
@@ -509,6 +601,9 @@ def netbird_value_problems(policies, setup_keys=None):
     must be integers in 1-65535 with start <= end, and setup-key ``expires_in``
     must be a non-negative integer, where 0 means "never expires". Notably this
     catches inverted port ranges, which the NetBird API itself accepts silently.
+    A network resource name may be declared once across ``networks``: the
+    server refuses a second resource with a name, which would otherwise stop
+    the apply partway.
 
     CIDR / DNS-record / posture-check value validation is deliberately NOT done
     here: those rules are API-version-specific and reimplementing them risks
@@ -556,6 +651,16 @@ def netbird_value_problems(policies, setup_keys=None):
                     "setup key '%s': expires_in must be a non-negative integer "
                     "(0 means never expires; got %r)"
                     % (sk.get('name', '<unnamed>'), sk.get('expires_in')))
+    declared_in = {}
+    for network, name in _declared_resources(networks):
+        declared_in.setdefault(name, []).append(network)
+    for name, in_networks in declared_in.items():
+        if len(in_networks) > 1:
+            problems.append(
+                "network resource '%s' is declared %d times (in %s); a resource "
+                "name can be used once in an account"
+                % (name, len(in_networks),
+                   ', '.join("network '%s'" % network for network in in_networks)))
     return problems
 
 
@@ -569,4 +674,6 @@ class FilterModule(object):
             'netbird_missing_refs': netbird_missing_refs,
             'netbird_missing_names': netbird_missing_names,
             'netbird_value_problems': netbird_value_problems,
+            'netbird_resource_ids': netbird_resource_ids,
+            'netbird_resource_refs': netbird_resource_refs,
         }

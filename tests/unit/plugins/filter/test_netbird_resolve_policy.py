@@ -23,6 +23,9 @@ from ansible.errors import AnsibleFilterError
 from ansible_collections.community.ansible_netbird.plugins.filter.netbird_resolve import (
     netbird_resolve_ids,
     netbird_missing_refs,
+    netbird_resource_ids,
+    netbird_resource_refs,
+    netbird_value_problems,
 )
 
 GROUP_IDS = {
@@ -216,3 +219,188 @@ class TestAuthorizedGroups:
         group_ids = dict(GROUP_IDS, **{'grp-self': 'grp-self'})
         rule = resolve_one(self.policy({'grp-self': ['root']}), group_ids=group_ids)['rules'][0]
         assert rule['authorized_groups'] == {'grp-self': ['root']}
+
+
+RESOURCE_IDS = {
+    'intranet': ['res-0001'],
+    'office-lan': ['res-0002'],
+}
+
+
+def resource_policy(field='destination_resource', **ref):
+    rule = {'name': 'r1', 'action': 'accept', field: ref}
+    rule['sources' if field == 'destination_resource' else 'destinations'] = ['All']
+    return {'name': 'to-resource', 'rules': [rule]}
+
+
+class TestNetworkResourceByName:
+    """A rule may name a network resource; the role sends its ID."""
+
+    @pytest.mark.parametrize('field', ['destination_resource', 'source_resource'])
+    @pytest.mark.parametrize('name, kind, resource_id', [
+        ('intranet', 'host', 'res-0001'),
+        ('intranet', 'domain', 'res-0001'),
+        ('office-lan', 'subnet', 'res-0002'),
+    ])
+    def test_name_becomes_the_resource_id(self, field, name, kind, resource_id):
+        policy = resource_policy(field, name=name, type=kind)
+        rule = resolve_one(policy, resource_ids=RESOURCE_IDS)['rules'][0]
+        assert rule[field] == {'id': resource_id, 'type': kind}
+
+    def test_id_reference_is_sent_as_given(self):
+        policy = resource_policy(id='d9ntt0e0tggg00au8b70', type='host')
+        rule = resolve_one(policy, resource_ids=RESOURCE_IDS)['rules'][0]
+        assert rule['destination_resource'] == {'id': 'd9ntt0e0tggg00au8b70', 'type': 'host'}
+
+    def test_id_wins_over_name(self):
+        policy = resource_policy(id='res-0002', name='intranet', type='host')
+        rule = resolve_one(policy, resource_ids=RESOURCE_IDS)['rules'][0]
+        assert rule['destination_resource'] == {'id': 'res-0002', 'type': 'host'}
+
+    def test_resource_id_written_as_name_is_accepted(self):
+        policy = resource_policy(name='res-0002', type='subnet')
+        rule = resolve_one(policy, resource_ids=RESOURCE_IDS)['rules'][0]
+        assert rule['destination_resource'] == {'id': 'res-0002', 'type': 'subnet'}
+
+    def test_unknown_name_raises_naming_policy_rule_and_resource(self):
+        policy = resource_policy(name='no-such', type='host')
+        with pytest.raises(AnsibleFilterError) as err:
+            resolve_one(policy, resource_ids=RESOURCE_IDS)
+        message = str(err.value)
+        assert "network resource 'no-such'" in message
+        assert "policy 'to-resource' rule 'r1' destination_resource" in message
+
+    def test_unknown_name_is_collected_by_pre_flight(self):
+        policy = resource_policy('source_resource', name='no-such', type='domain')
+        missing = netbird_missing_refs(
+            [policy], 'policy', group_ids=GROUP_IDS, peer_ids=PEER_IDS, resource_ids=RESOURCE_IDS)
+        assert missing == [{
+            'kind': 'network resource',
+            'name': 'no-such',
+            'context': "policy 'to-resource' rule 'r1' source_resource",
+        }]
+
+    def test_known_name_is_not_reported_by_pre_flight(self):
+        policy = resource_policy(name='intranet', type='host')
+        assert netbird_missing_refs(
+            [policy], 'policy', group_ids=GROUP_IDS, resource_ids=RESOURCE_IDS) == []
+
+    @pytest.mark.parametrize('resolve', [netbird_resolve_ids, netbird_missing_refs])
+    def test_name_carried_by_two_resources_is_refused(self, resolve):
+        policy = resource_policy(name='intranet', type='host')
+        with pytest.raises(AnsibleFilterError) as err:
+            resolve([policy], 'policy', group_ids=GROUP_IDS,
+                    resource_ids={'intranet': ['res-0001', 'res-0009']})
+        message = str(err.value)
+        assert "policy 'to-resource' rule 'r1' destination_resource" in message
+        assert "'intranet'" in message
+        assert "'id'" in message
+
+    def test_peer_name_is_not_looked_up_among_network_resources(self):
+        policy = resource_policy(name='intranet', type='peer')
+        with pytest.raises(AnsibleFilterError) as err:
+            resolve_one(policy, resource_ids=RESOURCE_IDS)
+        assert "Unknown peer 'intranet'" in str(err.value)
+
+    def test_host_name_is_not_looked_up_among_peers(self):
+        policy = resource_policy(name='server-1', type='host')
+        with pytest.raises(AnsibleFilterError) as err:
+            resolve_one(policy, resource_ids=RESOURCE_IDS)
+        assert "Unknown network resource 'server-1'" in str(err.value)
+
+
+API_RESOURCES = [
+    {'id': 'res-0001', 'name': 'intranet', 'type': 'host', 'address': '10.0.0.5/32'},
+    {'id': 'res-0002', 'name': 'office-lan', 'type': 'subnet', 'address': '10.0.0.0/24'},
+]
+
+
+class TestResourceNameMap:
+    """netbird_resource_ids: the name -> IDs map the resolver reads."""
+
+    def test_maps_each_name_to_its_id(self):
+        assert netbird_resource_ids(API_RESOURCES) == {
+            'intranet': ['res-0001'], 'office-lan': ['res-0002']}
+
+    def test_keeps_every_id_of_a_shared_name(self):
+        resources = API_RESOURCES + [{'id': 'res-0009', 'name': 'intranet', 'type': 'host'}]
+        assert netbird_resource_ids(resources)['intranet'] == ['res-0001', 'res-0009']
+
+    def test_resource_without_a_name_is_left_out(self):
+        assert netbird_resource_ids([{'id': 'res-1', 'address': '10.0.0.1/32'},
+                                     {'id': 'res-2', 'name': ''}]) == {}
+
+    def test_declared_resource_that_does_not_exist_yet_is_a_known_name(self):
+        networks = [{'name': 'office', 'resources': [
+            {'name': 'intranet', 'address': '10.0.0.5/32'},
+            {'name': 'wiki', 'address': 'wiki.example.com'},
+        ]}]
+        ids = netbird_resource_ids(API_RESOURCES, declared=networks)
+        assert ids['intranet'] == ['res-0001']
+        assert list(ids) == ['intranet', 'office-lan', 'wiki']
+        policy = resource_policy(name='wiki', type='domain')
+        assert netbird_missing_refs([policy], 'policy', group_ids=GROUP_IDS, resource_ids=ids) == []
+
+    def test_resource_of_a_network_being_removed_is_not_a_known_name(self):
+        networks = [{'name': 'old', 'state': 'absent', 'resources': [{'name': 'wiki'}]}]
+        assert 'wiki' not in netbird_resource_ids([], declared=networks)
+
+
+class TestResourceRefsInConfig:
+    """netbird_resource_refs: the resource names a config's rules refer to."""
+
+    def test_lists_names_of_non_peer_references_once(self):
+        policies = [
+            resource_policy(name='intranet', type='host'),
+            resource_policy('source_resource', name='intranet', type='host'),
+            resource_policy(name='wiki', type='domain'),
+        ]
+        assert netbird_resource_refs(policies) == ['intranet', 'wiki']
+
+    def test_peer_group_and_id_references_are_not_listed(self):
+        policies = [
+            resource_policy(name='server-1', type='peer'),
+            resource_policy(id='res-0001', type='host'),
+            resource_policy(id='res-0001', name='intranet', type='host'),
+            {'name': 'groups', 'rules': [{'name': 'r', 'sources': ['All'], 'destinations': ['All']}]},
+            {'name': 'no-rules'},
+        ]
+        assert netbird_resource_refs(policies) == []
+
+
+class TestDuplicateDeclaredResourceNames:
+    """The server refuses a second resource with a name, so pre-flight does too."""
+
+    def test_same_name_in_two_networks_is_a_problem(self):
+        networks = [
+            {'name': 'office', 'resources': [{'name': 'intranet', 'address': '10.0.0.5/32'}]},
+            {'name': 'lab', 'resources': [{'name': 'intranet', 'address': '10.9.0.5/32'}]},
+        ]
+        problems = netbird_value_problems([], networks=networks)
+        assert len(problems) == 1
+        assert "'intranet'" in problems[0]
+        assert "'office'" in problems[0] and "'lab'" in problems[0]
+
+    def test_same_name_twice_in_one_network_is_a_problem(self):
+        networks = [{'name': 'office', 'resources': [
+            {'name': 'intranet', 'address': '10.0.0.5/32'},
+            {'name': 'intranet', 'address': '10.0.0.6/32'},
+        ]}]
+        assert len(netbird_value_problems([], networks=networks)) == 1
+
+    def test_distinct_names_and_unnamed_resources_are_fine(self):
+        networks = [
+            {'name': 'office', 'resources': [
+                {'name': 'intranet', 'address': '10.0.0.5/32'},
+                {'address': '10.0.0.6/32'}, {'address': '10.0.0.7/32'}]},
+            {'name': 'lab', 'resources': [{'name': 'wiki', 'address': 'wiki.example.com'}]},
+            {'name': 'empty'},
+        ]
+        assert netbird_value_problems([], networks=networks) == []
+
+    def test_network_being_removed_is_not_counted(self):
+        networks = [
+            {'name': 'office', 'resources': [{'name': 'intranet'}]},
+            {'name': 'old', 'state': 'absent', 'resources': [{'name': 'intranet'}]},
+        ]
+        assert netbird_value_problems([], networks=networks) == []

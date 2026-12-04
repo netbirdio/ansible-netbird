@@ -371,3 +371,41 @@ class TestAddedAndRemoved:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+RESOURCE_IDS = {'intranet': ['res-1'], 'wiki': ['res-2']}
+
+
+def resource_diff(ref, current_ref, resource_ids=None):
+    current = dict(API_RULE, destinations=None, destinationResource=current_ref)
+    rule = dict(CONFIG_RULE, destination_resource=ref)
+    del rule['destinations']
+    return netbird_diff(config_policy([rule]), api_policy([current]), 'policy',
+                        group_ids=GROUP_IDS, peer_ids=PEER_IDS,
+                        resource_ids=RESOURCE_IDS if resource_ids is None else resource_ids)
+
+
+class TestNetworkResourceByName:
+    """A rule that names a network resource is compared by the ID it stands for."""
+
+    def test_name_of_the_resource_the_rule_already_targets(self):
+        result = resource_diff({'name': 'intranet', 'type': 'host'}, {'id': 'res-1', 'type': 'host'})
+        assert result['unchanged'] == ['web-access']
+
+    def test_name_beside_an_id_is_ignored(self):
+        result = resource_diff({'id': 'res-1', 'name': 'wiki', 'type': 'host'},
+                               {'id': 'res-1', 'type': 'host'})
+        assert result['unchanged'] == ['web-access']
+
+    def test_name_of_another_resource(self):
+        result = resource_diff({'name': 'wiki', 'type': 'host'}, {'id': 'res-1', 'type': 'host'})
+        assert result['changed']['web-access'] == ['rule[web]: destination_resource changed']
+
+    def test_resource_that_does_not_exist_yet_is_a_change(self):
+        result = resource_diff({'name': 'new-host', 'type': 'host'}, {'id': 'res-1', 'type': 'host'})
+        assert result['changed']['web-access'] == ['rule[web]: destination_resource changed']
+
+    def test_map_with_plain_id_values(self):
+        result = resource_diff({'name': 'intranet', 'type': 'host'}, {'id': 'res-1', 'type': 'host'},
+                               resource_ids={'intranet': 'res-1'})
+        assert result['unchanged'] == ['web-access']

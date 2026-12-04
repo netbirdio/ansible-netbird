@@ -1,0 +1,37 @@
+---
+# Lists every network resource of the account in _network_resources.
+#
+# A policy rule may name a network resource in source_resource /
+# destination_resource. The networks list carries resource IDs only, so the
+# names come from each network's resources. Included only when a rule names a
+# resource: once before any change, for the pre-flight check and the preview,
+# and once after the networks are applied, when the resources this run creates
+# have their IDs.
+- name: Fetch networks for resource names
+  community.ansible_netbird.netbird_info:
+    api_url: "{{ netbird_api_url }}"
+    api_token: "{{ netbird_api_token }}"
+    validate_certs: "{{ netbird_validate_certs }}"
+    resource: networks
+  register: _nr_networks
+
+- name: Fetch resources of each network for resource names
+  ansible.builtin.uri:
+    url: "{{ netbird_api_url }}/api/networks/{{ item.id }}/resources"
+    method: GET
+    headers:
+      Authorization: "Token {{ netbird_api_token }}"
+      Accept: "application/json"
+    return_content: true
+    validate_certs: "{{ netbird_validate_certs | default(true) }}"
+  loop: "{{ _nr_networks.data | default([]) }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _nr_resources
+  no_log: true
+
+- name: Collect network resources
+  ansible.builtin.set_fact:
+    _network_resources: >-
+      {{ _nr_resources.results | default([]) | map(attribute='json', default=[])
+         | map('default', [], true) | flatten }}

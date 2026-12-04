@@ -2,7 +2,8 @@
 # Policies
 # Matches NetBird UI: Access Control > Policies
 #
-# Use plain group and posture check names — the playbook resolves them to IDs.
+# Use plain group, posture check, peer and network resource names — the
+# playbook resolves them to IDs.
 #
 # Reference: https://docs.netbird.io/api/resources/policies
 
@@ -26,5 +27,20 @@ netbird_policies: []
   #       # port_ranges:            # Alternative to ports
   #       #   - start: 8000
   #       #     end: 8080
+  #       action: "accept"
+  #   state: present
+  # - name: "developers-to-intranet"
+  #   rules:
+  #     - name: "https"
+  #       sources:
+  #         - developers
+  #       # One peer or network resource in place of a list of groups, by name.
+  #       # type is peer, host, subnet or domain. The same works for
+  #       # source_resource.
+  #       destination_resource:
+  #         name: "intranet"
+  #         type: "host"
+  #       protocol: "tcp"
+  #       ports: ["443"]
   #       action: "accept"
   #   state: present
