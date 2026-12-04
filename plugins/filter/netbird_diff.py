@@ -401,7 +401,7 @@ def _resolve_resource(resource, peer_ids, resource_ids):
     name = resource['name']
     if resource.get('type') == 'peer':
         return {'id': peer_ids.get(name, name), 'type': 'peer'}
-    ids = resource_ids.get(name) or []
+    ids = resource_ids.get(str(name).strip()) or []
     return {'id': ids[0] if len(ids) == 1 else ('name', name), 'type': resource.get('type')}
 
 

@@ -87,7 +87,8 @@ def _resolve_resource_ref(resource, peer_ids, resource_ids=None, context='', mis
             [name] if name in set(peer_ids.values()) else [])
     else:
         kind = 'network resource'
-        ids = (resource_ids or {}).get(name) or []
+        # The map is keyed by the trimmed name, as netbird_network matches it.
+        ids = (resource_ids or {}).get(str(name).strip()) or []
     if len(ids) > 1:
         raise AnsibleFilterError(
             "%s: %d network resources are named '%s', so the name does not "
@@ -532,7 +533,7 @@ def _declared_resources(networks):
                 yield network.get('name', '<unnamed>'), _resource_name(resource)
 
 
-def netbird_resource_ids(networks, declared=None):
+def netbird_resource_ids(networks, declared=None, created=True):
     """Map each network resource name to the IDs of the resources that carry it.
 
     Args:
@@ -545,6 +546,8 @@ def netbird_resource_ids(networks, declared=None):
             only the resources that list names, and a resource declared under
             a name that does not exist yet is added with the name standing in
             for its ID.
+        created: false leaves out the resources that do not exist yet. The
+            preview needs that: a name with no ID yet has to read as a change.
 
     Returns:
         dict of name -> list of IDs. The server keeps resource names unique in
@@ -567,8 +570,9 @@ def netbird_resource_ids(networks, declared=None):
             name = _resource_name(resource)
             if name and resource.get('id') and (kept is None or name in kept):
                 ids.setdefault(name, []).append(resource['id'])
-    for _network, name in _declared_resources(declared):
-        ids.setdefault(name, [name])
+    if created:
+        for _network, name in _declared_resources(declared):
+            ids.setdefault(name, [name])
     return ids
 
 

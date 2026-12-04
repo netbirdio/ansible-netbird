@@ -410,3 +410,7 @@ class TestNetworkResourceByName:
         # resource called 'res-1' that does not exist yet.
         result = resource_diff({'name': 'res-1', 'type': 'host'}, {'id': 'res-1', 'type': 'host'})
         assert result['changed']['web-access'] == ['rule[web]: destination_resource changed']
+
+    def test_spaces_around_a_name_are_ignored(self):
+        result = resource_diff({'name': ' intranet ', 'type': 'host'}, {'id': 'res-1', 'type': 'host'})
+        assert result['unchanged'] == ['web-access']

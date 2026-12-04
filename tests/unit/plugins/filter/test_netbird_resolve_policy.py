@@ -247,6 +247,11 @@ class TestNetworkResourceByName:
         rule = resolve_one(policy, resource_ids=RESOURCE_IDS)['rules'][0]
         assert rule[field] == {'id': resource_id, 'type': kind}
 
+    def test_spaces_around_a_name_are_ignored(self):
+        policy = resource_policy(name=' intranet ', type='host')
+        rule = resolve_one(policy, resource_ids=RESOURCE_IDS)['rules'][0]
+        assert rule['destination_resource'] == {'id': 'res-0001', 'type': 'host'}
+
     def test_id_reference_is_sent_as_given(self):
         policy = resource_policy(id='d9ntt0e0tggg00au8b70', type='host')
         rule = resolve_one(policy, resource_ids=RESOURCE_IDS)['rules'][0]
@@ -382,6 +387,16 @@ class TestResourceNameMap:
 
     def test_without_a_config_nothing_is_expected_to_change(self):
         assert netbird_resource_ids(API_NETWORKS, declared=None) == netbird_resource_ids(API_NETWORKS)
+
+    def test_for_the_preview_a_resource_to_be_created_has_no_id(self):
+        # office is removed and 'intranet' is declared again under lab: the
+        # rule will get a new ID, so the name must not stand for the old one.
+        config = [
+            {'name': 'office', 'state': 'absent'},
+            {'name': 'lab', 'resources': [{'name': 'bench'}, {'name': 'intranet'}]},
+        ]
+        assert netbird_resource_ids(API_NETWORKS, declared=config, created=False) == {'bench': ['res-0003']}
+        assert netbird_resource_ids(API_NETWORKS, declared=config)['intranet'] == ['intranet']
 
     def test_declared_name_is_matched_the_way_the_network_module_matches_it(self):
         config = [{'name': 'office', 'resources': [{'name': ' intranet ', 'address': '10.0.0.5/32'}]}]

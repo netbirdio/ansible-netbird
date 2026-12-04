@@ -280,8 +280,11 @@
         _pf_resource_ids: >-
           {{ _network_resources | default([])
              | community.ansible_netbird.netbird_resource_ids(declared=netbird_networks | default([])) }}
-        _pf_existing_resource_ids: >-
-          {{ _network_resources | default([]) | community.ansible_netbird.netbird_resource_ids }}
+        # The same for the preview, without the resources still to be
+        # created: a rule naming one of those will change.
+        _pf_kept_resource_ids: >-
+          {{ _network_resources | default([])
+             | community.ansible_netbird.netbird_resource_ids(declared=netbird_networks | default([]), created=false) }}
         _pf_an_provider_ids: >-
           {{ dict(_pf_created_an_providers | zip(_pf_created_an_providers)) }}
         _pf_an_guardrail_ids: >-
