@@ -15,6 +15,13 @@ Run via:
 from __future__ import absolute_import, division, print_function
 __metaclass__ = type
 
+import http.client
+import io
+import socket
+import ssl
+import zlib
+from urllib.error import HTTPError, URLError
+
 import pytest
 
 from ansible_collections.community.ansible_netbird.plugins.module_utils import (
@@ -23,6 +30,7 @@ from ansible_collections.community.ansible_netbird.plugins.module_utils import (
 from ansible_collections.community.ansible_netbird.plugins.module_utils.netbird_api import (
     NetBirdAPI,
     NetBirdAPIError,
+    NetBirdConnectionError,
     _q,
 )
 
@@ -124,3 +132,184 @@ class TestRequestTransport:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+class BrokenResponse(FakeResponse):
+    """A response whose body cannot be read: the request itself was sent."""
+
+    def __init__(self, error):
+        super().__init__()
+        self._error = error
+
+    def read(self):
+        raise self._error
+
+
+class TestFailureAfterTheRequestWasSent:
+    """A write the server may have applied must surface as a NetBirdAPIError.
+
+    Modules catch NetBirdAPIError to report what an earlier request in the
+    same task already changed. An error raised while the response is read
+    is not a URLError, so it used to escape as a traceback.
+    """
+
+    @pytest.mark.parametrize('error', [
+        socket.timeout('The read operation timed out'),
+        ConnectionResetError(54, 'Connection reset by peer'),
+        http.client.IncompleteRead(b'{"id": 1'),
+        http.client.RemoteDisconnected('Remote end closed connection without response'),
+        EOFError('Compressed file ended before the end-of-stream marker was reached'),
+        zlib.error('Error -3 while decompressing data: invalid block type'),
+        ssl.SSLEOFError(8, 'EOF occurred in violation of protocol'),
+    ])
+    def test_a_failed_read_is_a_connection_error(self, monkeypatch, error):
+        monkeypatch.setattr(netbird_api, 'open_url', lambda *a, **kw: BrokenResponse(error))
+        api = NetBirdAPI(FakeModule(), 'https://nb.example.com', 'tok')
+        with pytest.raises(NetBirdConnectionError) as caught:
+            api.put('/api/integrations/scim-idp/1', data={'enabled': False})
+        assert isinstance(caught.value, NetBirdAPIError)
+        assert caught.value.status_code == -1
+        assert 'may have been applied' in str(caught.value)
+        assert caught.value.maybe_applied is True
+
+    def test_a_tls_failure_while_opening_is_still_a_tls_error(self, monkeypatch):
+        def refuse(*args, **kwargs):
+            raise ssl.SSLCertVerificationError(1, 'certificate verify failed')
+
+        monkeypatch.setattr(netbird_api, 'open_url', refuse)
+        api = NetBirdAPI(FakeModule(), 'https://nb.example.com', 'tok')
+        with pytest.raises(netbird_api.NetBirdSSLError) as caught:
+            api.get('/api/users')
+        assert 'may have been applied' not in str(caught.value)
+
+    def test_a_timeout_while_opening_is_a_connection_error_too(self, monkeypatch):
+        def refuse(*args, **kwargs):
+            raise socket.timeout('timed out')
+
+        monkeypatch.setattr(netbird_api, 'open_url', refuse)
+        api = NetBirdAPI(FakeModule(), 'https://nb.example.com', 'tok')
+        with pytest.raises(NetBirdConnectionError):
+            api.get('/api/users')
+
+    def test_a_connection_that_was_never_made_cannot_have_applied_anything(self, monkeypatch):
+        def refuse(*args, **kwargs):
+            raise URLError('Connection refused')
+
+        monkeypatch.setattr(netbird_api, 'open_url', refuse)
+        api = NetBirdAPI(FakeModule(), 'https://nb.example.com', 'tok')
+        with pytest.raises(NetBirdConnectionError) as caught:
+            api.put('/api/integrations/scim-idp/1', data={'enabled': False})
+        assert caught.value.maybe_applied is False
+
+    def test_an_http_error_is_still_an_api_error_with_its_status(self, monkeypatch):
+        def refuse(*args, **kwargs):
+            raise HTTPError('https://nb.example.com/api/users', 403, 'Forbidden', {}, io.BytesIO(b'{"message": "no"}'))
+
+        monkeypatch.setattr(netbird_api, 'open_url', refuse)
+        api = NetBirdAPI(FakeModule(), 'https://nb.example.com', 'tok')
+        with pytest.raises(NetBirdAPIError) as caught:
+            api.get('/api/users')
+        assert caught.value.status_code == 403
+        assert not isinstance(caught.value, NetBirdConnectionError)
+
+
+class BrokenBody(io.BytesIO):
+    """The body of an HTTP error answer that cannot be read."""
+
+    error = socket.timeout('The read operation timed out')
+
+    def read(self, *args, **kwargs):
+        raise self.error
+
+
+class TruncatedBody(BrokenBody):
+    error = EOFError('Compressed file ended before the end-of-stream marker was reached')
+
+
+class TestErrorAnswerWhoseBodyCannotBeRead:
+
+    @pytest.mark.parametrize('body', [BrokenBody, TruncatedBody])
+    def test_the_status_is_kept_and_the_failure_is_an_api_error(self, monkeypatch, body):
+        def refuse(*args, **kwargs):
+            raise HTTPError('https://nb.example.com/api/x', 500, 'Internal Server Error', {}, body())
+
+        monkeypatch.setattr(netbird_api, 'open_url', refuse)
+        api = NetBirdAPI(FakeModule(), 'https://nb.example.com', 'tok')
+        with pytest.raises(NetBirdAPIError) as caught:
+            api.put('/api/integrations/scim-idp/1', data={'enabled': False})
+        assert caught.value.status_code == 500
+        assert '500' in str(caught.value)
+
+
+class TestAnswerThatIsNeitherJsonNorUtf8:
+
+    def test_a_success_body_is_returned_as_text(self, monkeypatch):
+        monkeypatch.setattr(netbird_api, 'open_url', lambda *a, **kw: FakeResponse(body=b'\xff\xfe not json'))
+        api = NetBirdAPI(FakeModule(), 'https://nb.example.com', 'tok')
+        data, status = api.get('/api/x')
+        assert status == 200
+        assert 'not json' in data
+
+
+class TestTheErrorForARequestThatMayHaveBeenApplied:
+
+    def test_the_message_and_the_flag_come_together(self):
+        error = NetBirdConnectionError.after_sending('PUT', '/api/x', socket.timeout('timed out'))
+        assert error.maybe_applied is True
+        assert error.status_code == -1
+        assert 'PUT /api/x' in str(error)
+        assert 'timed out' in str(error)
+        assert 'may have been applied' in str(error)
+
+
+class TestATlsFailureThatOpenUrlRaisesItself:
+    """urllib wraps a failure to connect or to send in URLError. A TLS error
+    that reaches the client bare came while the answer was awaited."""
+
+    @pytest.mark.parametrize('error', [
+        ssl.SSLEOFError(8, 'EOF occurred in violation of protocol'),
+        ssl.SSLError(1, '[SSL] record layer failure'),
+        ssl.SSLZeroReturnError(6, 'TLS/SSL connection has been closed (EOF)'),
+    ])
+    def test_a_disconnect_may_have_applied_the_request(self, monkeypatch, error):
+        def refuse(*args, **kwargs):
+            raise error
+
+        monkeypatch.setattr(netbird_api, 'open_url', refuse)
+        api = NetBirdAPI(FakeModule(), 'https://nb.example.com', 'tok')
+        with pytest.raises(NetBirdAPIError) as caught:
+            api.post('/api/integrations/scim-idp/1/token')
+        assert caught.value.maybe_applied is True
+        assert caught.value.status_code == -1
+        assert 'may have been applied' in str(caught.value)
+
+    @pytest.mark.parametrize('error', [
+        ssl.SSLCertVerificationError(1, 'certificate verify failed'),
+        URLError(ssl.SSLCertVerificationError(1, 'certificate verify failed')),
+        URLError(ssl.SSLError(1, 'wrong version number')),
+    ])
+    def test_a_failure_to_set_the_connection_up_cannot_have(self, monkeypatch, error):
+        def refuse(*args, **kwargs):
+            raise error
+
+        monkeypatch.setattr(netbird_api, 'open_url', refuse)
+        api = NetBirdAPI(FakeModule(), 'https://nb.example.com', 'tok')
+        with pytest.raises(NetBirdAPIError) as caught:
+            api.post('/api/integrations/scim-idp/1/token')
+        assert caught.value.maybe_applied is False
+        assert 'may have been applied' not in str(caught.value)
+
+    def test_a_read_that_lost_its_answer_was_not_applied(self):
+        error = NetBirdConnectionError.after_sending('GET', '/api/x', socket.timeout('timed out'))
+        assert error.maybe_applied is False
+        assert error.status_code == -1
+        assert 'GET /api/x' in str(error)
+        assert 'may have been applied' not in str(error)
+
+    def test_a_get_whose_body_is_lost_is_a_connection_error_without_the_flag(self, monkeypatch):
+        monkeypatch.setattr(netbird_api, 'open_url', lambda *a, **kw: BrokenResponse(socket.timeout('timed out')))
+        api = NetBirdAPI(FakeModule(), 'https://nb.example.com', 'tok')
+        with pytest.raises(NetBirdConnectionError) as caught:
+            api.get('/api/integrations/scim-idp')
+        assert caught.value.maybe_applied is False
+        assert 'may have been applied' not in str(caught.value)

@@ -708,6 +708,57 @@ Remove NetBird self-hosted reverse-proxy clusters.
     state: absent
 ```
 
+### netbird_idp_sync
+
+Manage the integrations that sync users and groups from an identity
+provider into NetBird by SCIM (`type: scim`) or Okta SCIM
+(`type: okta_scim`). An integration has no name. It is addressed by
+`integration_id`; otherwise a SCIM integration is found by its `provider`,
+and an Okta SCIM integration must be the only one of its type.
+
+The SCIM token is returned in full only by the task that creates the
+integration or sets `regenerate_token: true`.
+
+NetBird creates an admin service user for every integration. It cannot be
+deleted and stays when the integration is removed.
+
+A sync removes the users and groups of any other integration of the same
+type, so the module refuses to create or enable an integration while another
+of its type is enabled, or while one of the other type is enabled on the same
+connector. NetBird enforces neither rule itself, and it saves an integration
+whole on every change, so an update or a token replacement that overlaps
+another write can enable again an integration that was just disabled. Run
+every write to the IdP sync integrations of an account one after another,
+whatever its type and whatever it changes (create, enable, disable, prefixes,
+token, removal), including writes from other controllers, other API clients
+and the dashboard.
+
+On a server with the embedded identity provider, `connector_id` is
+required. It cannot be changed afterwards, and a SCIM and an Okta SCIM
+integration must not share one. Never give the connector of the local users: existing users on
+the integration's connector whose email address matches a synced one come
+under the integration, and a later sync can remove them.
+
+Whatever the connector, a sync matches users by email address and gives a
+matched user the groups and the blocked state the identity provider
+reports. Keep the email addresses of local administrators out of what the
+identity provider provisions.
+
+```yaml
+- name: Accept SCIM pushes from JumpCloud for the groups starting with netbird-
+  community.ansible_netbird.netbird_idp_sync:
+    api_url: "https://netbird.example.com"
+    api_token: "{{ netbird_token }}"
+    type: scim
+    provider: jumpcloud
+    connector_id: "{{ jumpcloud_connector.identity_provider.id }}"
+    group_prefixes:
+      - netbird-
+    state: present
+  register: scim
+  no_log: true
+```
+
 ### netbird_notification_channel
 
 Manage the channels NetBird sends activity notifications to. A channel has

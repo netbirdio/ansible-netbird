@@ -7,12 +7,19 @@
 from __future__ import absolute_import, division, print_function
 __metaclass__ = type
 
+import http.client
 import json
 import ssl
+import zlib
 from ansible.module_utils.urls import open_url
 from ansible.module_utils.basic import env_fallback
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, quote
+
+# What reading a response body can raise once the request has been sent: a
+# timeout or a dropped connection (OSError, which covers a TLS failure too),
+# a short answer, and a compressed answer that is cut off or damaged.
+_BODY_READ_ERRORS = (OSError, http.client.HTTPException, EOFError, zlib.error)
 
 
 def extract_ids(items):
@@ -180,7 +187,13 @@ def _q(value):
 
 
 class NetBirdAPIError(Exception):
-    """Exception raised for NetBird API errors."""
+    """Exception raised for NetBird API errors.
+
+    ``maybe_applied`` is true when the failure came after the request was
+    sent and without an answer, so the server may have carried it out.
+    """
+    maybe_applied = False
+
     def __init__(self, message, status_code=None, response=None):
         self.message = message
         self.status_code = status_code
@@ -195,6 +208,24 @@ class NetBirdConnectionError(NetBirdAPIError):
     keep working; callers that need to distinguish a transient transport
     failure from a real API error can catch this directly.
     """
+
+    @classmethod
+    def after_sending(cls, method, endpoint, error, while_doing=''):
+        """The error for a request that failed once it was on its way.
+
+        Only a request that changes something can have been applied: a
+        read that lost its answer changed nothing.
+        """
+        writes = method.upper() != 'GET'
+        lost = cls(
+            f"Connection to the API was lost during {method} {endpoint}{while_doing}: "
+            f"{str(error) or type(error).__name__}"
+            + (". The request may have been applied" if writes else ""),
+            status_code=-1,
+            response=None,
+        )
+        lost.maybe_applied = writes
+        return lost
 
 
 class NetBirdSSLError(NetBirdAPIError):
@@ -279,13 +310,20 @@ class NetBirdAPI:
                     status_code=status_code,
                     response=None,
                 )
-            response_body = response.read()
+            try:
+                response_body = response.read()
+            except _BODY_READ_ERRORS as e:
+                # The server answered, so it took the request. Say so, whatever
+                # broke the read: a caller that made an earlier change in the
+                # same task has to be able to report it.
+                raise NetBirdConnectionError.after_sending(
+                    method, endpoint, e, f" while its answer (HTTP {status_code}) was read") from e
 
             if response_body:
                 try:
                     response_data = json.loads(response_body)
                 except (ValueError, json.JSONDecodeError):
-                    response_data = response_body.decode('utf-8') if isinstance(response_body, bytes) else response_body
+                    response_data = response_body.decode('utf-8', 'replace') if isinstance(response_body, bytes) else response_body
             else:
                 response_data = None
 
@@ -293,9 +331,16 @@ class NetBirdAPI:
 
         except HTTPError as e:
             status_code = e.code
-            error_body = e.read()
             error_msg = str(e.reason)
             response_data = None
+            try:
+                error_body = e.read()
+            except _BODY_READ_ERRORS as read_error:
+                # The status arrived, its body did not. Keep the status: the
+                # caller still has to learn that the request was refused.
+                error_body = None
+                error_msg = (f"{error_msg} (HTTP {status_code}; the error body could not be read: "
+                             f"{str(read_error) or type(read_error).__name__})")
 
             if error_body:
                 try:
@@ -303,7 +348,7 @@ class NetBirdAPI:
                     if isinstance(response_data, dict):
                         error_msg = response_data.get('message', response_data.get('error', error_msg))
                 except (ValueError, json.JSONDecodeError):
-                    response_data = error_body.decode('utf-8') if isinstance(error_body, bytes) else error_body
+                    response_data = error_body.decode('utf-8', 'replace') if isinstance(error_body, bytes) else error_body
 
             raise NetBirdAPIError(
                 f"API request failed: {error_msg}",
@@ -312,9 +357,12 @@ class NetBirdAPI:
             )
 
         except ssl.SSLError as e:
-            # ssl.SSLError is a subclass of OSError but raised directly by
-            # the TLS layer; catch it before URLError so a cert problem
-            # surfaces as a TLS error, not a generic connection error.
+            # urllib wraps a failure to connect or to send the request in
+            # URLError. A TLS error that arrives bare was raised while the
+            # answer was awaited, so the request went out. Only a failed
+            # certificate check is certain to have come before it.
+            if not isinstance(e, ssl.SSLCertVerificationError):
+                raise NetBirdConnectionError.after_sending(method, endpoint, e, " (TLS)") from e
             raise NetBirdSSLError(
                 f"SSL error: {str(e)}. If using a private/self-signed CA, add it "
                 f"to the system trust store (or point REQUESTS_CA_BUNDLE / "
@@ -329,6 +377,13 @@ class NetBirdAPI:
                 status_code=-1,
                 response=None,
             ) from e
+
+        except (OSError, http.client.HTTPException) as e:
+            # A timeout or a dropped connection, most often while the answer
+            # is read. Unlike URLError this can come after the server took
+            # the request, so the caller must be able to report what the
+            # task had already changed.
+            raise NetBirdConnectionError.after_sending(method, endpoint, e) from e
 
     def get(self, endpoint, params=None):
         """Make a GET request."""
@@ -1182,6 +1237,36 @@ class NetBirdAPI:
     def delete_event_stream(self, integration_id):
         """Delete an event-streaming integration."""
         return self.delete(f'{self._event_stream_path()}/{_q(integration_id)}')
+
+    # IdP sync integration operations - /api/integrations/<kind>-idp.
+    _IDP_SYNC_PATHS = {
+        'scim': '/api/integrations/scim-idp',
+        'okta_scim': '/api/integrations/okta-scim-idp',
+    }
+
+    def list_idp_syncs(self, kind):
+        """List the IdP sync integrations of one kind (scim or okta_scim)."""
+        return self.get(self._IDP_SYNC_PATHS[kind])
+
+    def get_idp_sync(self, kind, integration_id):
+        """Get a specific IdP sync integration."""
+        return self.get(f'{self._IDP_SYNC_PATHS[kind]}/{_q(integration_id)}')
+
+    def create_idp_sync(self, kind, data):
+        """Create an IdP sync integration."""
+        return self.post(self._IDP_SYNC_PATHS[kind], data=data)
+
+    def update_idp_sync(self, kind, integration_id, data):
+        """Update an IdP sync integration. Fields left out are kept."""
+        return self.put(f'{self._IDP_SYNC_PATHS[kind]}/{_q(integration_id)}', data=data)
+
+    def delete_idp_sync(self, kind, integration_id):
+        """Delete an IdP sync integration."""
+        return self.delete(f'{self._IDP_SYNC_PATHS[kind]}/{_q(integration_id)}')
+
+    def regenerate_idp_sync_token(self, kind, integration_id):
+        """Replace the SCIM token of a scim or okta_scim integration."""
+        return self.post(f'{self._IDP_SYNC_PATHS[kind]}/{_q(integration_id)}/token')
 
     # Notification channel operations - /api/integrations/notifications.
     def list_notification_event_types(self):

@@ -15,6 +15,7 @@ action_groups:
     - netbird_event_stream
     - netbird_group
     - netbird_idp
+    - netbird_idp_sync
     - netbird_info
     - netbird_invite
     - netbird_network
