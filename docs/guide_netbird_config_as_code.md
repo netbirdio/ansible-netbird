@@ -200,6 +200,9 @@ the `type` (`peer`, `host`, `subnet` or `domain`):
   for a resource that has no name or shares its name with another.
 - Renaming a resource in `networks.yml` replaces it; update the name in the
   rules that point at it in the same change.
+- To remove a resource together with a policy that points at it, set the
+  policy to `state: absent` in the same change. The rules of a policy being
+  removed are not checked.
 
 ### DNS Nameservers
 

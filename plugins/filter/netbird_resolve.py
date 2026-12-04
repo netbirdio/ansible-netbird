@@ -134,6 +134,12 @@ def _resolve_policy(policy, group_ids, posture_check_ids, peer_ids=None, missing
     result = dict(policy)
     policy_name = policy.get('name', '<unnamed>')
 
+    # A policy being removed is deleted by its name. Its rules are not sent,
+    # so what they refer to may already be gone.
+    if policy.get('state') == 'absent':
+        result.pop('rules', None)
+        return result
+
     if 'source_posture_checks' in policy:
         result['source_posture_checks'] = _resolve_names(
             policy.get('source_posture_checks', []),
@@ -569,13 +575,13 @@ def netbird_resource_ids(networks, declared=None):
 def netbird_resource_refs(policies):
     """List the network resource names that policy rules refer to, each once.
 
-    Peer references and references by ID are not listed. An empty result
-    means the network resources do not have to be fetched to resolve the
-    policies.
+    Peer references, references by ID and the rules of a policy declared
+    ``state: absent`` are not listed. An empty result means the network
+    resources do not have to be fetched to resolve the policies.
     """
     names = []
     for policy in policies or []:
-        if not isinstance(policy, dict):
+        if not isinstance(policy, dict) or policy.get('state') == 'absent':
             continue
         for rule in policy.get('rules') or []:
             if not isinstance(rule, dict):

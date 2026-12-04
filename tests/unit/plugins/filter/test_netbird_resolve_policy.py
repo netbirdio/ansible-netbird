@@ -456,3 +456,26 @@ class TestDuplicateDeclaredResourceNames:
         problems = netbird_value_problems([], networks=networks)
         assert len(problems) == 1
         assert "'wiki'" in problems[0]
+
+
+class TestPolicyBeingRemoved:
+    """A policy declared absent is deleted by name; its rules are not needed."""
+
+    def absent_policy(self):
+        return dict(resource_policy(name='gone', type='host'), state='absent')
+
+    def test_pre_flight_does_not_check_its_rule_targets(self):
+        assert netbird_missing_refs(
+            [self.absent_policy()], 'policy', group_ids={}, resource_ids={}) == []
+
+    def test_it_is_resolved_without_its_rules(self):
+        resolved = netbird_resolve_ids(
+            [self.absent_policy()], 'policy', group_ids={}, resource_ids={})
+        assert resolved == [{'name': 'to-resource', 'state': 'absent'}]
+
+    def test_its_resource_names_do_not_count_as_references(self):
+        assert netbird_resource_refs([self.absent_policy()]) == []
+
+    def test_a_present_policy_is_still_checked(self):
+        policy = dict(resource_policy(name='gone', type='host'), state='present')
+        assert len(netbird_missing_refs([policy], 'policy', group_ids=GROUP_IDS, resource_ids={})) == 1
