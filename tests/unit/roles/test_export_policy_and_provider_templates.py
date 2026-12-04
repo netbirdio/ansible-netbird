@@ -19,6 +19,7 @@ __metaclass__ = type
 
 import os
 
+import pytest
 import yaml
 
 from ansible.parsing.dataloader import DataLoader
@@ -197,10 +198,19 @@ class TestPolicyNetworkResourceByName:
         rule = export_resource_rule('destinationResource', {'id': 'res-4', 'type': 'host'})
         assert rule['destination_resource'] == {'id': 'res-4', 'type': 'host'}
 
-    def test_a_resource_named_like_another_resources_id_keeps_its_id(self):
-        # 'res-1' as a name could be read as the resource that has that ID.
+    def test_a_resource_named_like_another_resources_id_is_written_by_name(self):
+        # A name is only ever looked up among names, so 'res-1' means the
+        # resource called that, not the one with that ID.
         rule = export_resource_rule('destinationResource', {'id': 'res-5', 'type': 'host'})
-        assert rule['destination_resource'] == {'id': 'res-5', 'type': 'host'}
+        assert rule['destination_resource'] == {'name': 'res-1', 'type': 'host'}
+
+    @pytest.mark.parametrize('field, key', [
+        ('destinationResource', 'destination_resource'), ('sourceResource', 'source_resource')])
+    def test_a_name_outside_ascii_is_read_back_as_written(self, field, key):
+        networks = [{'id': 'net-1', 'name': 'office', 'resources': [
+            {'id': 'res-1', 'name': u'intranet \U0001F6DC caf\u00e9', 'type': 'host'}]}]
+        rule = export_resource_rule(field, {'id': 'res-1', 'type': 'host'}, networks_enriched=networks)
+        assert rule[key] == {'name': u'intranet \U0001F6DC caf\u00e9', 'type': 'host'}
 
     def test_an_account_with_no_networks(self):
         rule = export_resource_rule('destinationResource', {'id': 'res-1', 'type': 'host'},

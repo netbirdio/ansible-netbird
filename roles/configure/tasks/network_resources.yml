@@ -1,5 +1,6 @@
 ---
-# Lists every network resource of the account in _network_resources.
+# Lists the account's networks with their resources in _network_resources,
+# as [{name, resources}].
 #
 # A policy rule may name a network resource in source_resource /
 # destination_resource. The networks list carries resource IDs only, so the
@@ -30,8 +31,11 @@
   register: _nr_resources
   no_log: true
 
-- name: Collect network resources
+- name: Collect each network's resources
   ansible.builtin.set_fact:
     _network_resources: >-
-      {{ _nr_resources.results | default([]) | map(attribute='json', default=[])
-         | map('default', [], true) | flatten }}
+      {% set result = [] -%}
+      {% for net in _nr_networks.data | default([]) -%}
+        {% set _ = result.append({'name': net.name, 'resources': _nr_resources.results[loop.index0].json | default([], true)}) -%}
+      {% endfor -%}
+      {{ result | to_json | from_json }}

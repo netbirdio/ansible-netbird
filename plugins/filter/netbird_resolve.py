@@ -81,13 +81,13 @@ def _resolve_resource_ref(resource, peer_ids, resource_ids=None, context='', mis
     name = resource['name']
     if resource.get('type') == 'peer':
         kind = 'peer'
-        ids = [peer_ids[name]] if name in peer_ids else []
-        known_ids = set(peer_ids.values())
+        # A peer may also be given by its ID in ``name``, as in other peer
+        # references. A network resource may not: its ID goes in ``id``.
+        ids = [peer_ids[name]] if name in peer_ids else (
+            [name] if name in set(peer_ids.values()) else [])
     else:
         kind = 'network resource'
-        resource_ids = resource_ids or {}
-        ids = resource_ids.get(name) or []
-        known_ids = set(i for carried in resource_ids.values() for i in carried)
+        ids = (resource_ids or {}).get(name) or []
     if len(ids) > 1:
         raise AnsibleFilterError(
             "%s: %d network resources are named '%s', so the name does not "
@@ -95,15 +95,18 @@ def _resolve_resource_ref(resource, peer_ids, resource_ids=None, context='', mis
             % (context or 'resource reference', len(ids), name))
     if ids:
         return dict(ref, id=ids[0])
-    if name in known_ids:
-        return dict(ref, id=name)
     if missing is not None:
         missing.append({'kind': kind, 'name': name, 'context': context})
         return resource
+    where = (" in " + context) if context else ''
+    if kind == 'peer':
+        raise AnsibleFilterError(
+            "Unknown peer '%s'%s. It is neither a known peer name nor an "
+            "existing peer ID." % (name, where))
     raise AnsibleFilterError(
-        "Unknown %s '%s'%s. It is neither a known %s name nor an "
-        "existing %s ID." % (kind, name, (" in " + context) if context else '', kind, kind)
-    )
+        "Unknown network resource '%s'%s. No network resource has that name, "
+        "or the apply would remove the one that has. To refer to a resource "
+        "by its ID, use 'id'." % (name, where))
 
 
 def _resolve_peer_id(peer_ref, peer_ids, context='', missing=None):
@@ -502,6 +505,13 @@ def netbird_missing_names(name_list, id_map, kind='group', context=''):
     return missing
 
 
+def _resource_name(resource):
+    """A resource's name the way ``netbird_network`` matches it: trimmed."""
+    if not isinstance(resource, dict):
+        return ''
+    return str(resource.get('name') or '').strip()
+
+
 def _declared_resources(networks):
     """Yield ``(network name, resource name)`` for named resources a config keeps.
 
@@ -512,30 +522,45 @@ def _declared_resources(networks):
         if not isinstance(network, dict) or network.get('state') == 'absent':
             continue
         for resource in network.get('resources') or []:
-            if isinstance(resource, dict) and resource.get('name'):
-                yield network.get('name', '<unnamed>'), resource['name']
+            if _resource_name(resource):
+                yield network.get('name', '<unnamed>'), _resource_name(resource)
 
 
-def netbird_resource_ids(resources, declared=None):
+def netbird_resource_ids(networks, declared=None):
     """Map each network resource name to the IDs of the resources that carry it.
 
     Args:
-        resources: network resource dicts as the API lists them, from every
-            network of the account
-        declared: the config's networks. A resource one of them declares
-            under a name that does not exist yet is added with the name
-            standing in for its ID, so a pre-flight check accepts a reference
-            to a resource the same run creates.
+        networks: the account's networks, each ``{name, resources}`` with the
+            resource dicts the API lists for it
+        declared: the config's networks. When given, the map describes the
+            account as it will be once they are applied, which is when the
+            policies are resolved: a network declared ``state: absent`` loses
+            its resources, a network declared with a ``resources`` list keeps
+            only the resources that list names, and a resource declared under
+            a name that does not exist yet is added with the name standing in
+            for its ID.
 
     Returns:
         dict of name -> list of IDs. The server keeps resource names unique in
         an account, so the list has one entry; more than one means the name
         cannot be used as a reference.
     """
+    config = dict((network.get('name'), network) for network in declared or []
+                  if isinstance(network, dict))
     ids = {}
-    for resource in resources or []:
-        if isinstance(resource, dict) and resource.get('name') and resource.get('id'):
-            ids.setdefault(resource['name'], []).append(resource['id'])
+    for network in networks or []:
+        if not isinstance(network, dict):
+            continue
+        wanted = config.get(network.get('name')) or {}
+        if wanted.get('state') == 'absent':
+            continue
+        kept = None
+        if isinstance(wanted.get('resources'), list):
+            kept = set(_resource_name(resource) for resource in wanted['resources'])
+        for resource in network.get('resources') or []:
+            name = _resource_name(resource)
+            if name and resource.get('id') and (kept is None or name in kept):
+                ids.setdefault(name, []).append(resource['id'])
     for _network, name in _declared_resources(declared):
         ids.setdefault(name, [name])
     return ids

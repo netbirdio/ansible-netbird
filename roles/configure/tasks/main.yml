@@ -273,9 +273,10 @@
         _pf_peer_ids: >-
           {{ dict(_pf_peers.data | map(attribute='hostname') | zip(_pf_peers.data | map(attribute='id')))
              | combine(dict(_pf_peers.data | map(attribute='name') | zip(_pf_peers.data | map(attribute='id')))) }}
-        # Resource name -> IDs. A resource the config's networks declare
-        # under a name that does not exist yet is a valid reference: the
-        # networks are applied before the policies.
+        # Resource name -> IDs, as the account will be once the config's
+        # networks are applied, which is when the policies are resolved. A
+        # resource they declare under a new name is a valid reference; one
+        # they remove is not, or the apply would fail after removing it.
         _pf_resource_ids: >-
           {{ _network_resources | default([])
              | community.ansible_netbird.netbird_resource_ids(declared=netbird_networks | default([])) }}
@@ -615,6 +616,8 @@
       when:
         - not commit | bool
         - api_networks.data | default([]) | length > 0
+        # Pre-flight has read them already when a policy rule names one.
+        - _pf_resource_refs | length == 0
 
     - name: Fetch current DNS zones
       community.ansible_netbird.netbird_info:

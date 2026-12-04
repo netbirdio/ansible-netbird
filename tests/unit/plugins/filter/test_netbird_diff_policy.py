@@ -404,3 +404,9 @@ class TestNetworkResourceByName:
     def test_resource_that_does_not_exist_yet_is_a_change(self):
         result = resource_diff({'name': 'new-host', 'type': 'host'}, {'id': 'res-1', 'type': 'host'})
         assert result['changed']['web-access'] == ['rule[web]: destination_resource changed']
+
+    def test_name_of_a_resource_to_be_created_that_equals_the_current_target_id(self):
+        # The rule targets the resource with ID res-1; the config names a
+        # resource called 'res-1' that does not exist yet.
+        result = resource_diff({'name': 'res-1', 'type': 'host'}, {'id': 'res-1', 'type': 'host'})
+        assert result['changed']['web-access'] == ['rule[web]: destination_resource changed']

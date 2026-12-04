@@ -391,9 +391,10 @@ def _resolve_resource(resource, peer_ids, resource_ids):
     """Turn a config rule's ``{name, type}`` into the ``{id, type}`` an apply sends.
 
     A peer name is read from ``peer_ids``, any other type from
-    ``resource_ids`` (network resource name -> the IDs that carry it). A name
-    with no single ID stands for itself, so a reference to something that
-    does not exist yet shows as a change.
+    ``resource_ids`` (network resource name -> the IDs that carry it). A
+    resource name with no single ID is kept apart from every ID, so a
+    reference to something that does not exist yet shows as a change even
+    when the name reads like the ID the rule has now.
     """
     if not isinstance(resource, dict) or 'name' not in resource or resource.get('id'):
         return resource
@@ -401,7 +402,7 @@ def _resolve_resource(resource, peer_ids, resource_ids):
     if resource.get('type') == 'peer':
         return {'id': peer_ids.get(name, name), 'type': 'peer'}
     ids = resource_ids.get(name) or []
-    return {'id': ids[0] if len(ids) == 1 else name, 'type': resource.get('type')}
+    return {'id': ids[0] if len(ids) == 1 else ('name', name), 'type': resource.get('type')}
 
 
 def _desired_rule(rule, group_ids, peer_ids, resource_ids):

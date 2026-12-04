@@ -257,10 +257,14 @@ class TestNetworkResourceByName:
         rule = resolve_one(policy, resource_ids=RESOURCE_IDS)['rules'][0]
         assert rule['destination_resource'] == {'id': 'res-0002', 'type': 'host'}
 
-    def test_resource_id_written_as_name_is_accepted(self):
+    def test_resource_id_written_as_name_is_unknown(self):
+        # 'res-0002' is the ID of office-lan and no resource is named that.
         policy = resource_policy(name='res-0002', type='subnet')
-        rule = resolve_one(policy, resource_ids=RESOURCE_IDS)['rules'][0]
-        assert rule['destination_resource'] == {'id': 'res-0002', 'type': 'subnet'}
+        with pytest.raises(AnsibleFilterError) as err:
+            resolve_one(policy, resource_ids=RESOURCE_IDS)
+        assert "Unknown network resource 'res-0002'" in str(err.value)
+        assert netbird_missing_refs(
+            [policy], 'policy', group_ids=GROUP_IDS, resource_ids=RESOURCE_IDS)[0]['name'] == 'res-0002'
 
     def test_unknown_name_raises_naming_policy_rule_and_resource(self):
         policy = resource_policy(name='no-such', type='host')
@@ -309,9 +313,15 @@ class TestNetworkResourceByName:
         assert "Unknown network resource 'server-1'" in str(err.value)
 
 
-API_RESOURCES = [
-    {'id': 'res-0001', 'name': 'intranet', 'type': 'host', 'address': '10.0.0.5/32'},
-    {'id': 'res-0002', 'name': 'office-lan', 'type': 'subnet', 'address': '10.0.0.0/24'},
+API_NETWORKS = [
+    {'name': 'office', 'resources': [
+        {'id': 'res-0001', 'name': 'intranet', 'type': 'host', 'address': '10.0.0.5/32'},
+        {'id': 'res-0002', 'name': 'office-lan', 'type': 'subnet', 'address': '10.0.0.0/24'},
+    ]},
+    {'name': 'lab', 'resources': [
+        {'id': 'res-0003', 'name': 'bench', 'type': 'host', 'address': '10.9.0.5/32'},
+    ]},
+    {'name': 'empty', 'resources': None},
 ]
 
 
@@ -319,31 +329,63 @@ class TestResourceNameMap:
     """netbird_resource_ids: the name -> IDs map the resolver reads."""
 
     def test_maps_each_name_to_its_id(self):
-        assert netbird_resource_ids(API_RESOURCES) == {
-            'intranet': ['res-0001'], 'office-lan': ['res-0002']}
+        assert netbird_resource_ids(API_NETWORKS) == {
+            'intranet': ['res-0001'], 'office-lan': ['res-0002'], 'bench': ['res-0003']}
 
     def test_keeps_every_id_of_a_shared_name(self):
-        resources = API_RESOURCES + [{'id': 'res-0009', 'name': 'intranet', 'type': 'host'}]
-        assert netbird_resource_ids(resources)['intranet'] == ['res-0001', 'res-0009']
+        networks = API_NETWORKS + [
+            {'name': 'twin', 'resources': [{'id': 'res-0009', 'name': 'intranet', 'type': 'host'}]}]
+        assert netbird_resource_ids(networks)['intranet'] == ['res-0001', 'res-0009']
 
     def test_resource_without_a_name_is_left_out(self):
-        assert netbird_resource_ids([{'id': 'res-1', 'address': '10.0.0.1/32'},
-                                     {'id': 'res-2', 'name': ''}]) == {}
+        networks = [{'name': 'n', 'resources': [{'id': 'res-1', 'address': '10.0.0.1/32'},
+                                                {'id': 'res-2', 'name': ''}]}]
+        assert netbird_resource_ids(networks) == {}
 
     def test_declared_resource_that_does_not_exist_yet_is_a_known_name(self):
-        networks = [{'name': 'office', 'resources': [
-            {'name': 'intranet', 'address': '10.0.0.5/32'},
+        config = [{'name': 'lab', 'resources': [
+            {'name': 'bench', 'address': '10.9.0.5/32'},
             {'name': 'wiki', 'address': 'wiki.example.com'},
         ]}]
-        ids = netbird_resource_ids(API_RESOURCES, declared=networks)
-        assert ids['intranet'] == ['res-0001']
-        assert list(ids) == ['intranet', 'office-lan', 'wiki']
+        ids = netbird_resource_ids(API_NETWORKS, declared=config)
+        assert ids['bench'] == ['res-0003']
+        assert sorted(ids) == ['bench', 'intranet', 'office-lan', 'wiki']
         policy = resource_policy(name='wiki', type='domain')
         assert netbird_missing_refs([policy], 'policy', group_ids=GROUP_IDS, resource_ids=ids) == []
 
-    def test_resource_of_a_network_being_removed_is_not_a_known_name(self):
-        networks = [{'name': 'old', 'state': 'absent', 'resources': [{'name': 'wiki'}]}]
-        assert 'wiki' not in netbird_resource_ids([], declared=networks)
+    def test_resource_the_run_removes_from_its_network_is_not_a_known_name(self):
+        # The config's list replaces the network's resources.
+        config = [{'name': 'office', 'resources': [{'name': 'office-lan', 'address': '10.0.0.0/24'}]}]
+        ids = netbird_resource_ids(API_NETWORKS, declared=config)
+        assert 'intranet' not in ids
+        assert ids['office-lan'] == ['res-0002']
+        policy = resource_policy(name='intranet', type='host')
+        assert netbird_missing_refs(
+            [policy], 'policy', group_ids=GROUP_IDS, resource_ids=ids)[0]['name'] == 'intranet'
+
+    def test_empty_resource_list_removes_every_resource_of_the_network(self):
+        ids = netbird_resource_ids(API_NETWORKS, declared=[{'name': 'office', 'resources': []}])
+        assert sorted(ids) == ['bench']
+
+    def test_resources_of_a_network_being_removed_are_not_known_names(self):
+        config = [{'name': 'office', 'state': 'absent', 'resources': [{'name': 'wiki'}]}]
+        assert sorted(netbird_resource_ids(API_NETWORKS, declared=config)) == ['bench']
+
+    @pytest.mark.parametrize('network', [
+        {'name': 'office'},
+        {'name': 'office', 'resources': None},
+        {'name': 'office', 'description': 'routers only', 'routers': []},
+    ])
+    def test_network_declared_without_a_resource_list_keeps_its_resources(self, network):
+        ids = netbird_resource_ids(API_NETWORKS, declared=[network])
+        assert ids['intranet'] == ['res-0001']
+
+    def test_without_a_config_nothing_is_expected_to_change(self):
+        assert netbird_resource_ids(API_NETWORKS, declared=None) == netbird_resource_ids(API_NETWORKS)
+
+    def test_declared_name_is_matched_the_way_the_network_module_matches_it(self):
+        config = [{'name': 'office', 'resources': [{'name': ' intranet ', 'address': '10.0.0.5/32'}]}]
+        assert netbird_resource_ids(API_NETWORKS, declared=config)['intranet'] == ['res-0001']
 
 
 class TestResourceRefsInConfig:
@@ -404,3 +446,13 @@ class TestDuplicateDeclaredResourceNames:
             {'name': 'old', 'state': 'absent', 'resources': [{'name': 'intranet'}]},
         ]
         assert netbird_value_problems([], networks=networks) == []
+
+    def test_names_that_differ_only_in_surrounding_spaces_are_one_name(self):
+        # netbird_network matches a resource by its trimmed name.
+        networks = [{'name': 'office', 'resources': [
+            {'name': 'wiki', 'address': '10.0.0.5/32'},
+            {'name': ' wiki ', 'address': '10.0.0.6/32'},
+        ]}]
+        problems = netbird_value_problems([], networks=networks)
+        assert len(problems) == 1
+        assert "'wiki'" in problems[0]

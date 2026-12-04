@@ -8,13 +8,13 @@
 # That includes the group names that key a netbird-ssh rule's authorized_groups.
 # A rule's source_resource / destination_resource names its peer or network
 # resource the same way. A network resource is written by id when it has no
-# name or its name does not identify it.
+# name or shares its name with another resource.
 #
 # Total: {{ policies_data.data | length }} policies
 #
 # Reference: https://docs.netbird.io/api/resources/policies
 
-{# Network resource ID -> name, for the resources a rule can refer to by name. A resource keeps its ID in a rule when its name cannot identify it: it has no name, more than one resource has the name, or the name is another resource's ID. #}
+{# Network resource ID -> name, for the resources a rule can refer to by name. A resource keeps its ID in a rule when its name cannot identify it: it has no name, or more than one resource has the name. #}
 {% set _all_resource_names = {} %}
 {% for _net in networks_enriched | default([], true) %}
 {% for _res in _net.resources | default([], true) %}
@@ -25,7 +25,7 @@
 {% endfor %}
 {% set _resource_names = {} %}
 {% for _res_id, _res_name in _all_resource_names.items() %}
-{% if (_all_resource_names.values() | select('equalto', _res_name) | list | length) == 1 and _res_name not in _all_resource_names %}
+{% if (_all_resource_names.values() | select('equalto', _res_name) | list | length) == 1 %}
 {% set _ = _resource_names.update({_res_id: _res_name}) %}
 {% endif %}
 {% endfor %}
@@ -73,7 +73,7 @@ netbird_policies:
 {% elif _src_res is not none and _src_res is mapping %}
         source_resource:
 {% if _src_res.id in _resource_names %}
-          name: {{ _resource_names[_src_res.id] | to_json }}
+          name: {{ _resource_names[_src_res.id] | to_json(ensure_ascii=False) }}
 {% else %}
           id: "{{ _src_res.id }}"
 {% endif %}
@@ -96,7 +96,7 @@ netbird_policies:
 {% elif _dst_res is not none and _dst_res is mapping %}
         destination_resource:
 {% if _dst_res.id in _resource_names %}
-          name: {{ _resource_names[_dst_res.id] | to_json }}
+          name: {{ _resource_names[_dst_res.id] | to_json(ensure_ascii=False) }}
 {% else %}
           id: "{{ _dst_res.id }}"
 {% endif %}

@@ -192,10 +192,12 @@ the `type` (`peer`, `host`, `subnet` or `domain`):
   networks are applied before policies.
 - A resource name is unique in an account, so the name needs no network. A
   name that no resource has fails the pre-flight check, before anything is
-  changed. So does a name that two resources carry, or that `networks.yml`
+  changed. So does the name of a resource the same config removes from its
+  network, a name that two resources carry, or one that `networks.yml`
   declares twice.
-- `id` in place of `name` still works, and wins when both are given. An export
-  writes `id` for a resource whose name does not identify it.
+- `id` in place of `name` still works, and wins when both are given. A
+  resource ID is only read from `id`, never from `name`. An export writes `id`
+  for a resource that has no name or shares its name with another.
 - Renaming a resource in `networks.yml` replaces it; update the name in the
   rules that point at it in the same change.
 
