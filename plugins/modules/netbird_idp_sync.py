@@ -18,77 +18,29 @@ description:
     (C(/api/integrations/scim-idp)) or Okta SCIM
     (C(/api/integrations/okta-scim-idp)).
   - An integration has no name. It is addressed by O(integration_id)
-    when given. Otherwise it
-    is found among the SCIM integrations by its O(provider), which the
-    task must then state. The API returns nothing that tells Okta SCIM
-    integrations apart, so there the task addresses the only one. If more than one
-    integration matches, the module fails instead of choosing one.
+    when given. Otherwise a SCIM integration is found by its O(provider),
+    and an Okta SCIM integration is the only one of its type. If more
+    than one integration matches, the module fails instead of choosing.
   - NetBird creates an admin service user for every integration. It
     cannot be deleted and stays when the integration is removed.
-  - A sync removes users and groups that came from an integration of
-    its type and are not in the identity provider it just read. Two
-    enabled integrations of one type would therefore remove each other's
-    users and groups, so the module refuses to create an integration, or
-    to enable one, while another of the same type is enabled, or while
+  - A sync removes the synced users and groups of its type that are not
+    in the identity provider it just read, so two enabled integrations of
+    one type remove each other's. The module refuses to create or enable
+    an integration while another of the same type is enabled, or while
     one of the other type is enabled on the same connector.
   - Disabling or removing an integration removes its synced users who
-    have never logged in. The other users and the groups it synced stay
-    and are no longer tied to it.
-  - The refusals look only at which integrations are enabled. They do not
-    make it safe to replace an integration by another of the same type, or
-    by one of the other type on the same connector. NetBird can disable an
-    integration itself without that cleanup, and a sync that is running
-    can finish after the integration was disabled. The first sync of the
-    replacement then removes users and groups of its type that are not in
-    its identity provider, and on a shared connector it takes over users
-    the old integration left and can remove them later. Before enabling a
-    replacement, remove the old integration and check which synced users
-    and groups are left.
-  - On a server without the embedded identity provider there is no
-    connector, and the identifiers of synced users and groups start with
-    the O(prefix) of a SCIM integration or with C(okta|<connection_name>)
-    for an Okta SCIM integration. Two enabled integrations whose
-    identifiers start the same way take over and can remove each other's
-    users, for example a SCIM integration with the prefix C(okta|acme)
-    beside an Okta SCIM integration with the connection name C(acme). The
+    have never logged in. The other users and the groups stay and are no
+    longer tied to it.
+  - NetBird tells the groups of an integration, and on a server without
+    the embedded identity provider its users too, by the start of their
+    identifiers, which comes from O(prefix) or O(connection_name). Give
+    every integration a value that no other one's begins with, removed
+    ones included, or a sync can take over and remove their groups. The
     API does not return these values, so the module cannot check this.
-    Give every enabled integration a prefix of its own that no other
-    one's begins with.
-  - The same holds between integrations that are enabled together, also
-    with the embedded identity provider and on connectors of their own.
-    When one of two integrations with overlapping group identifier
-    prefixes is disabled or removed, its groups are no longer tied to it,
-    and the next sync of the other removes those that its identity
-    provider does not have. Give integrations whose groups must not
-    affect each other prefixes that do not overlap before the first sync.
-  - While two such integrations are both enabled, a group that both
-    produce the same identifier for is one group in NetBird. Users of the
-    second integration are added to the group the first one made and get
-    whatever access that group gives, through policies and routes, without
-    anyone having granted it to them.
-  - Groups an integration synced keep their identifiers when it is removed.
-    A later integration treats every such group whose identifier starts
-    with its own identifier prefix as its own, and removes the ones its
-    identity provider does not have. The prefixes need not be equal for
-    that. An integration with the prefix C(acme) also claims the groups
-    left by one with the prefix C(acme|prod). Do not give an integration
-    a O(prefix) or O(connection_name) that an earlier one's begins with
-    while those groups are still needed.
   - A sync matches the users it reads to existing NetBird users by email
-    address, whatever connector they log in through. The only users it
-    leaves out are those an integration of another type manages (an Okta
-    SCIM integration does not match the users of a SCIM one). Local users,
-    users who log in through another connector and users of another
-    integration of the same type are all matched. A matched user gets
-    the blocked state the identity provider reports and is put in the
-    groups the integration syncs for that user. Groups the user has that
-    did not come from the integration are kept. The name is taken over
-    when the identity provider reports one. Whether that needs a
-    O(connector_id) depends on the server version. NetBird Enterprise
-    0.84.0 takes the name over with or without one, earlier versions only
-    with one. Keep the email addresses of local
-    administrators out of what the identity provider provisions, so that
-    a sync cannot block them or change their synced groups.
+    address, and can block a matched user or change the user's groups.
+    Keep the email addresses of local administrators out of what the
+    identity provider provisions.
   - This is a NetBird Cloud and Enterprise feature. On a server without
     it the module fails with a message that says so.
 version_added: "1.6.0"
@@ -133,26 +85,16 @@ options:
         M(community.ansible_netbird.netbird_idp).
       - Required on a server with the embedded identity provider, and
         refused on any other.
-      - It cannot be changed. NetBird finds the users of an integration by
-        its current connector when it disables or removes the integration,
-        so a change would leave the users on the old connector behind.
-        Remove the integration and recreate it to use another connector.
-        A task that states another connector than the integration has
-        fails, for O(state=absent) too.
-      - A SCIM and an Okta SCIM integration must not share a connector.
-        NetBird gives a user from either the same identifier there, so
-        each integration would take over the other's users. The module
-        refuses to create or enable an integration on a connector that an
-        enabled integration of the other type uses.
-      - The same holds for the Google Workspace and Azure AD syncs that
-        NetBird also has. This module does not manage them and does not
-        look at them, so give an integration a connector that none of
-        those uses either.
-      - Do not give the connector of the local users (C(local)). An
-        existing user on the integration's connector whose email address
-        matches a synced one comes under the integration, and a later
-        sync can remove that user. On the local connector that includes
-        the administrators.
+      - It cannot be changed. Remove the integration and recreate it to
+        use another connector. A task that states another connector than
+        the integration has fails, for O(state=absent) too.
+      - Give every integration a connector of its own. On a shared
+        connector integrations take over each other's users. The module
+        refuses a connector that an enabled integration of the other
+        O(type) uses. It does not look at the Google Workspace and Azure
+        AD syncs, which must not share it either.
+      - Do not give the connector of the local users (C(local)). A sync
+        could then block or remove them, the administrators included.
     type: str
   group_prefixes:
     description:
@@ -212,29 +154,11 @@ options:
         addresses the only Okta SCIM integration.
     type: str
 notes:
-  - Before it creates or enables an integration, the module checks, in
-    separate requests, that no other integration of the type is enabled
-    and that no enabled integration of the other type uses the same
-    connector. NetBird does not enforce either rule itself, so tasks that
-    run at the same time against one account can all pass the checks and
-    leave two such integrations enabled.
-  - These checks rest on what the API lists. NetBird Enterprise 0.84.0
-    answers with an empty list when its own query for the integrations
-    fails, which the module cannot tell from an account without any. In
-    that moment a create or an enabling is not stopped by an integration
-    that is already enabled, and a lookup by id that failed looks like an
-    integration that does not exist. After a create or an enabling,
-    confirm in the dashboard that only one integration of the type is
-    enabled.
-  - NetBird saves an integration whole on every change. An update or a
-    token replacement that runs at the same time as another write can put
-    back the enabled state it read, and enable again an integration that
-    was disabled in between.
-  - Run every write to the IdP sync integrations of an account one after
-    another, whatever its O(type) and whatever it changes. That covers
-    creating, enabling, disabling, changing prefixes, replacing a token
-    and removing, from this module, from several plays or controllers,
-    and from any other API client or the dashboard.
+  - The module checks for another enabled integration in separate
+    requests, and NetBird does not enforce the rule itself. NetBird also
+    saves an integration whole on every change. Run the writes to the
+    integrations of an account one after another, from this module and
+    from any other client.
   - NetBird releases an integration's users and groups before it saves
     a disabling or removes the integration, and makes the admin service
     user before it stores a new integration. A disabling, removal or
