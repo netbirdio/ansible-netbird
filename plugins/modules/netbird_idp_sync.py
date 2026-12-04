@@ -246,6 +246,16 @@ notes:
     makes the admin service user before it stores a new integration. The
     module reports such a failed disabling, removal or create as changed
     and says what may be left.
+  - While NetBird releases the users and groups it checks permissions
+    and values again, and answers HTTP 400 or 403 for those as it does
+    for a request it refuses at the start. A disabling or removal
+    answered with either is therefore reported as changed too, although
+    nothing may have happened, for instance when the token of the task
+    may read integrations but not change them.
+  - A token the API returns is reported only if it has the form NetBird
+    gives SCIM tokens, the prefix C(nbs_) followed by letters and digits.
+    A write answered with anything else, or with another integration
+    than the one addressed, fails as changed.
 extends_documentation_fragment:
   - community.ansible_netbird.netbird
 attributes:
@@ -351,6 +361,10 @@ TYPE_OPTIONS = tuple(sorted(set(o for spec in KINDS.values() for o in spec['crea
 RELEASES = (
     "NetBird releases the integration's users and groups before it %s, so they may already have been released")
 
+AMBIGUOUS = (
+    "NetBird answers %s when it turns the request down before it starts and also when a later step is turned "
+    "down, and the answer does not say which")
+
 SERVER_ERROR = (
     "The answer is a server error, which a proxy in front of NetBird can give after NetBird carried the "
     "request out, so the request may have been applied")
@@ -371,19 +385,43 @@ def options_of(kind):
     return set(KINDS[kind]['create_only'])
 
 
+def id_of(value):
+    """An integration id as the number it is, or None for anything else.
+
+    Ids are positive numbers. One written as text counts as its number, so
+    every comparison of two ids follows the same rule.
+    """
+    if isinstance(value, str) and value.isascii() and value.isdigit():
+        value = int(value)
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return None
+    return value
+
+
 def is_id(value):
-    """Whether a value can be compared with an integration id."""
-    if isinstance(value, bool):
-        return False
-    return (isinstance(value, int) and value > 0) or (isinstance(value, str) and bool(value))
+    """Whether a value is an integration id."""
+    return id_of(value) is not None
+
+
+def same_id(one, other):
+    """Whether two values are the same integration id."""
+    return is_id(one) and id_of(one) == id_of(other)
+
+
+TOKEN_PREFIX = 'nbs_'
 
 
 def whole_token(value):
-    """Whether a value is a token that can be used: the API masks the ones it only shows."""
-    if not isinstance(value, str) or not value or '*' in value:
+    """Whether a value is a token that can be used.
+
+    NetBird makes these tokens of a fixed prefix and letters and digits.
+    The ones it only shows are masked, and anything else is not a token a
+    provider could be given.
+    """
+    if not isinstance(value, str) or not value.startswith(TOKEN_PREFIX):
         return False
-    # Nor can blanks or control characters be part of a bearer token.
-    return all(c.isprintable() and not c.isspace() for c in value)
+    secret = value[len(TOKEN_PREFIX):]
+    return bool(secret) and secret.isascii() and secret.isalnum()
 
 
 # What an answer must carry for the task to report it.
@@ -403,14 +441,19 @@ def complete(row, kind):
     return key is None or (isinstance(row.get(key), str) and bool(row[key]))
 
 
-def refused(error):
+def refused(error, releasing=False):
     """Whether NetBird turned a write down before it did anything.
 
     It checks the token, the permission, the request and that the integration
-    exists first. A connection that was never made counts as turned down. Every other failure comes from a later step, also the 404
-    it answers when it cannot save an integration.
+    exists first. A connection that was never made counts as turned down.
+    Every other failure comes from a later step, also the 404 it answers
+    when it cannot save an integration.
+
+    A write that releases the integration's users and groups (``releasing``)
+    checks permissions and values again while it does so, and answers 400 or
+    403 for those as well. Such an answer does not say which check failed.
     """
-    if error.status_code in (400, 401, 403, 429):
+    if error.status_code in ((401, 429) if releasing else (400, 401, 403, 429)):
         return True
     if error.status_code == -1:
         # No answer at all. Only a connection lost after the request was
@@ -533,13 +576,13 @@ def run_module():
                 # 404 means no such endpoint, no such integration, or a lookup
                 # NetBird could not carry out: it answers 404 for that too.
                 integrations = list_all()
-                if any(str(i['id']) == str(integration_id) for i in integrations):
+                if any(same_id(i['id'], integration_id) for i in integrations):
                     module.fail_json(msg=(
                         "the API answered the lookup of %s IdP sync integration %s with %s, but its list has that "
                         "integration, so it is not known whether it can be reached. Nothing was changed; run the "
                         "task again" % (label, integration_id, e)), status_code=e.status_code, **result)
             else:
-                if not complete(existing, kind) or str(existing['id']) != str(integration_id):
+                if not complete(existing, kind) or not same_id(existing['id'], integration_id):
                     module.fail_json(msg=(
                         "the API did not answer the lookup of %s IdP sync integration %s with that integration. "
                         "Nothing was changed" % (label, integration_id)))
@@ -581,7 +624,7 @@ def run_module():
             others = integrations
             if others is None:
                 others = list_all()
-            active = [i for i in others or [] if i.get('enabled') and (not existing or i.get('id') != existing['id'])]
+            active = [i for i in others or [] if i.get('enabled') and (not existing or not same_id(i.get('id'), existing['id']))]
             if active:
                 module.fail_json(msg=(
                     "%s refused: %s IdP sync integration id %s is enabled. A sync of one integration removes the "
@@ -601,15 +644,28 @@ def run_module():
                         "and could remove the other's users. Use a connector of its own"
                         % (action, KINDS[other_kind]['label'], ', '.join(str(i.get('id')) for i in sharing), connector)))
 
-        def answered(answer, done, needs=('id',)):
+        def answered(answer, done, needs=('id',), own_id=None):
             """The integration a write was answered with.
 
             The write went through, so an answer that lacks it fails the task
-            as changed and with what is known of the integration so far.
+            as changed and with what is known of the integration so far. So
+            does an answer about another integration than the one the write
+            addressed (``own_id``): nothing of it is reported.
             """
-            if isinstance(answer, dict) and all(ANSWER_CHECKS[name](answer.get(name)) for name in needs):
+            usable = isinstance(answer, dict) and all(ANSWER_CHECKS[name](answer.get(name)) for name in needs)
+            foreign = (
+                isinstance(answer, dict) and own_id is not None
+                and answer.get('id') is not None and not same_id(answer['id'], own_id))
+            if usable and not foreign:
                 return answer
             result['changed'] = True
+            if foreign:
+                module.fail_json(msg=(
+                    "%s, but the API answered with integration %s instead of %s, so the task cannot report the "
+                    "result. Read the integration with a task that changes nothing%s"
+                    % (done, answer['id'], own_id, (
+                        "; a task with regenerate_token gives it a new token" if 'auth_token' in needs else ''))),
+                    **result)
             if isinstance(answer, dict):
                 # The latest answer is the latest state. Only a token that an
                 # earlier answer gave in full is not replaced: later answers
@@ -631,13 +687,15 @@ def run_module():
             """Send a write. If its answer is lost, the task counts as changed.
 
             ``before_failing`` says what NetBird does for this write before
-            its later steps, which can still fail. A failure that is not one
+            its later steps, which can still fail. ``releasing`` marks a
+            write that releases users and groups, see ``refused``. A failure that is not one
             of the refusals NetBird makes first counts as changed too, and
             its message says what may be left. So does a server error (5xx)
             on any write: a proxy can answer one after NetBird carried the
             request out.
             """
             before_failing = kwargs.get('before_failing')
+            releasing = kwargs.get('releasing', False)
             try:
                 return call(kind, *args)[0]
             except NetBirdAPIError as e:
@@ -646,7 +704,9 @@ def run_module():
                 notes = []
                 if (e.status_code or 0) >= 500:
                     notes.append(SERVER_ERROR)
-                if before_failing and not refused(e):
+                if before_failing and not refused(e, releasing):
+                    if refused(e):
+                        notes.append(AMBIGUOUS % e.status_code)
                     notes.append(before_failing)
                 if notes:
                     result['changed'] = True
@@ -665,7 +725,7 @@ def run_module():
                 if e.status_code != 404:
                     return None
             else:
-                return False if isinstance(found, dict) and str(found.get('id')) == str(removed_id) else None
+                return False if isinstance(found, dict) and same_id(found.get('id'), removed_id) else None
             # NetBird answers 404 for a lookup it could not carry out as
             # well, so the integration is gone only if the list agrees.
             try:
@@ -674,7 +734,7 @@ def run_module():
                 return None
             if not isinstance(rows, list) or not all(complete(r, kind) for r in rows):
                 return None
-            return None if any(str(r['id']) == str(removed_id) for r in rows) else True
+            return None if any(same_id(r['id'], removed_id) for r in rows) else True
 
         if state == 'absent':
             if existing:
@@ -682,12 +742,12 @@ def run_module():
                 releases = RELEASES % 'removes it'
                 if not module.check_mode:
                     try:
-                        write(api.delete_idp_sync, existing['id'], before_failing=releases)
+                        write(api.delete_idp_sync, existing['id'], before_failing=releases, releasing=True)
                     except NetBirdAPIError as e:
                         # The server releases the users and groups, removes
                         # the integration and then clears the integration's
                         # own data. It can fail at each step.
-                        if refused(e):
+                        if refused(e, releasing=True):
                             raise
                         gone = removed(existing['id'])
                         module.fail_json(
@@ -711,12 +771,17 @@ def run_module():
                     integration = dict(existing, **body)
                 else:
                     result['integration'] = existing
+                    disabling = body.get('enabled') is False
                     answer = write(
-                        api.update_idp_sync, existing['id'], body,
-                        before_failing=RELEASES % 'saves it as disabled' if body.get('enabled') is False else None)
+                        api.update_idp_sync, existing['id'], body, releasing=disabling,
+                        before_failing=RELEASES % 'saves it as disabled' if disabling else None)
                     # What a failure reports: the update was accepted.
                     result['integration'] = dict(existing, **body)
-                    integration = answered(answer, "%s IdP sync integration %s was updated" % (label, existing['id']))
+                    integration = answered(
+                        answer, "%s IdP sync integration %s was updated" % (label, existing['id']),
+                        own_id=existing['id'])
+                    # The answer is the latest state; what it leaves out stays as known.
+                    integration = dict(dict(existing, **body), **integration)
                     updated = True
                 result['changed'] = True
             result['integration'] = integration
@@ -733,7 +798,7 @@ def run_module():
                     # Servers answer with the whole integration or with the token alone.
                     answer = answered(
                         answer, "the token of %s IdP sync integration %s was replaced" % (label, existing['id']),
-                        needs=('auth_token',))
+                        needs=('auth_token',), own_id=existing['id'])
                     result['integration'] = dict(integration, **answer)
                 result['changed'] = True
             module.exit_json(**result)
@@ -778,7 +843,7 @@ def run_module():
             # A create takes no enabled value; the integration starts enabled.
             try:
                 disabled = write(
-                    api.update_idp_sync, created['id'], {'enabled': False},
+                    api.update_idp_sync, created['id'], {'enabled': False}, releasing=True,
                     before_failing=RELEASES % 'saves it as disabled')
             except NetBirdAPIError as e:
                 module.fail_json(
@@ -787,10 +852,17 @@ def run_module():
             # What a failure reports: the disabling was accepted.
             result['integration'] = dict(created, enabled=False)
             disabled = answered(disabled, "%s IdP sync integration %s was created and its disabling was accepted" % (
-                label, created['id']))
-            # Keep the token: only the create answer carries it in full.
-            result['integration'] = dict(disabled, **dict(
-                (k, created[k]) for k in ('auth_token',) if created.get(k)))
+                label, created['id']), own_id=created['id'])
+            # Only the create answer carries the token in full.
+            kept = dict((k, created[k]) for k in ('auth_token',) if created.get(k))
+            if disabled.get('enabled') is True:
+                result['integration'] = dict(dict(created, **disabled), **kept)
+                module.fail_json(msg=(
+                    "%s IdP sync integration %s was created and its disabling was accepted, but the API answered "
+                    "that it is still enabled. Read the integration with a task that changes nothing"
+                    % (label, created['id'])), **result)
+            # The answer is the latest state; what it leaves out stays as known.
+            result['integration'] = dict(dict(dict(created, enabled=False), **disabled), **kept)
         if tokenless:
             module.fail_json(msg=(
                 "%s IdP sync integration %s was created%s, but the API answered without a usable auth_token. "
