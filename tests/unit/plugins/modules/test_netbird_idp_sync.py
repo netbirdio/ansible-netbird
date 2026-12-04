@@ -1727,6 +1727,23 @@ class TestAnAnswerAboutAnotherIntegrationIsNotReported:
         assert 'still enabled' in module.fail_kwargs['msg']
         assert module.fail_kwargs['integration']['auth_token'] == TOKEN
 
+    def test_a_disabling_answered_as_still_enabled_fails(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'enabled': False,
+        }, stored={'scim': [SCIM]}, answers={'update': {'id': SCIM['id'], 'enabled': True}})
+        assert module.exit_kwargs is None
+        assert module.fail_kwargs['changed'] is True
+        assert 'still enabled' in module.fail_kwargs['msg']
+        assert module.fail_kwargs['integration']['enabled'] is True
+
+    def test_an_enabling_answered_as_disabled_fails(self, monkeypatch):
+        module, writes, stored = run_module(monkeypatch, {
+            'type': 'scim', 'provider': 'jumpcloud', 'enabled': True,
+        }, stored={'scim': [dict(SCIM, enabled=False)]}, answers={'update': {'id': SCIM['id'], 'enabled': False}})
+        assert module.exit_kwargs is None
+        assert module.fail_kwargs['changed'] is True
+        assert 'not enabled' in module.fail_kwargs['msg']
+
     def test_an_update_answered_with_another_id(self, monkeypatch):
         module, writes, stored = run_module(monkeypatch, {
             'type': 'scim', 'provider': 'jumpcloud', 'group_prefixes': ['new-'],

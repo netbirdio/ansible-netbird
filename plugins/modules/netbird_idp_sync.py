@@ -782,6 +782,13 @@ def run_module():
                         own_id=existing['id'])
                     # The answer is the latest state; what it leaves out stays as known.
                     integration = dict(dict(existing, **body), **integration)
+                    if 'enabled' in body and integration.get('enabled') is not body['enabled']:
+                        result.update(changed=True, integration=integration)
+                        module.fail_json(msg=(
+                            "%s IdP sync integration %s was updated, but the API answered that it is %s. "
+                            "Read the integration with a task that changes nothing" % (
+                                label, existing['id'], 'still enabled' if body['enabled'] is False else 'not enabled')),
+                            **result)
                     updated = True
                 result['changed'] = True
             result['integration'] = integration
