@@ -391,17 +391,17 @@ def _resolve_resource(resource, peer_ids, resource_ids):
     """Turn a config rule's ``{name, type}`` into the ``{id, type}`` an apply sends.
 
     A peer name is read from ``peer_ids``, any other type from
-    ``resource_ids`` (network resource name -> ID, or the list of IDs that
-    carry the name). A name with no single ID stands for itself, so a
-    reference to something that does not exist yet shows as a change.
+    ``resource_ids`` (network resource name -> the IDs that carry it). A name
+    with no single ID stands for itself, so a reference to something that
+    does not exist yet shows as a change.
     """
     if not isinstance(resource, dict) or 'name' not in resource or resource.get('id'):
         return resource
     name = resource['name']
-    ids = (peer_ids if resource.get('type') == 'peer' else resource_ids).get(name)
-    if isinstance(ids, (list, tuple)):
-        ids = ids[0] if len(ids) == 1 else None
-    return {'id': ids or name, 'type': resource.get('type')}
+    if resource.get('type') == 'peer':
+        return {'id': peer_ids.get(name, name), 'type': 'peer'}
+    ids = resource_ids.get(name) or []
+    return {'id': ids[0] if len(ids) == 1 else name, 'type': resource.get('type')}
 
 
 def _desired_rule(rule, group_ids, peer_ids, resource_ids):
@@ -985,6 +985,7 @@ def netbird_diff(desired_list, current_map, resource_type='simple', **kwargs):
     posture_check_ids = kwargs.get('posture_check_ids') or {}
     provider_ids = kwargs.get('provider_ids') or {}
     guardrail_ids = kwargs.get('guardrail_ids') or {}
+    resource_ids = kwargs.get('resource_ids') or {}
     protected = kwargs.get('protected') or []
     key_field = kwargs.get('key_field')
 
@@ -1013,7 +1014,7 @@ def netbird_diff(desired_list, current_map, resource_type='simple', **kwargs):
             diffs = _compare_dns(current, desired, group_ids)
         elif resource_type == 'policy':
             diffs = _compare_policy(current, desired, group_ids, posture_check_ids, peer_ids,
-                                    kwargs.get('resource_ids'))
+                                    resource_ids)
         elif resource_type == 'group':
             diffs = _compare_group(current, desired)
         elif resource_type == 'posture_check':

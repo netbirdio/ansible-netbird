@@ -14,14 +14,20 @@
 #
 # Reference: https://docs.netbird.io/api/resources/policies
 
-{# Network resource ID -> name, from every network. A resource keeps its ID in a rule when its name cannot identify it: more than one resource has the name, or the name is another resource's ID. #}
-{% set _resource_names = {} %}
+{# Network resource ID -> name, for the resources a rule can refer to by name. A resource keeps its ID in a rule when its name cannot identify it: it has no name, more than one resource has the name, or the name is another resource's ID. #}
+{% set _all_resource_names = {} %}
 {% for _net in networks_enriched | default([], true) %}
 {% for _res in _net.resources | default([], true) %}
 {% if _res is mapping and _res.id is defined and _res.name | default('', true) | length > 0 %}
-{% set _ = _resource_names.update({_res.id: _res.name}) %}
+{% set _ = _all_resource_names.update({_res.id: _res.name}) %}
 {% endif %}
 {% endfor %}
+{% endfor %}
+{% set _resource_names = {} %}
+{% for _res_id, _res_name in _all_resource_names.items() %}
+{% if (_all_resource_names.values() | select('equalto', _res_name) | list | length) == 1 and _res_name not in _all_resource_names %}
+{% set _ = _resource_names.update({_res_id: _res_name}) %}
+{% endif %}
 {% endfor %}
 netbird_policies:
 {% for policy in policies_data.data | sort(attribute='name') %}
@@ -65,10 +71,9 @@ netbird_policies:
           name: "{{ peer_id_map.get(_src_res.id, _src_res.id) }}"
           type: "peer"
 {% elif _src_res is not none and _src_res is mapping %}
-{% set _res_name = _resource_names[_src_res.id] | default('') %}
         source_resource:
-{% if _res_name and (_resource_names.values() | select('equalto', _res_name) | list | length) == 1 and _res_name not in _resource_names %}
-          name: {{ _res_name | to_json }}
+{% if _src_res.id in _resource_names %}
+          name: {{ _resource_names[_src_res.id] | to_json }}
 {% else %}
           id: "{{ _src_res.id }}"
 {% endif %}
@@ -89,10 +94,9 @@ netbird_policies:
           name: "{{ peer_id_map.get(_dst_res.id, _dst_res.id) }}"
           type: "peer"
 {% elif _dst_res is not none and _dst_res is mapping %}
-{% set _res_name = _resource_names[_dst_res.id] | default('') %}
         destination_resource:
-{% if _res_name and (_resource_names.values() | select('equalto', _res_name) | list | length) == 1 and _res_name not in _resource_names %}
-          name: {{ _res_name | to_json }}
+{% if _dst_res.id in _resource_names %}
+          name: {{ _resource_names[_dst_res.id] | to_json }}
 {% else %}
           id: "{{ _dst_res.id }}"
 {% endif %}

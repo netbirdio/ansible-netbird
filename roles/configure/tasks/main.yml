@@ -170,8 +170,8 @@
     # expires_in (>= 0; 0 = never expires). This notably catches inverted port
     # ranges, which the NetBird API itself accepts silently. A network resource
     # name declared twice is caught here too: the server refuses the second
-    # resource, which would stop the apply after the first was written. CIDR / DNS-record
-    # / posture-check value validation is intentionally left to the API
+    # resource, which would stop the apply after the first was written. CIDR /
+    # DNS-record / posture-check value validation is intentionally left to the API
     # (reimplementing those rules risks rejecting configs the API would accept).
     # =====================================================================
     - name: "Pre-flight: collect invalid field values"

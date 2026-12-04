@@ -59,23 +59,14 @@ def _resolve_setup_key(sk, group_ids, missing=None):
     return result
 
 
-def _ids_named(resource_ids, name):
-    """The IDs a resource name stands for: none, one, or several."""
-    ids = (resource_ids or {}).get(name)
-    if ids is None:
-        return []
-    if isinstance(ids, (list, tuple)):
-        return list(ids)
-    return [ids]
-
-
 def _resolve_resource_ref(resource, peer_ids, resource_ids=None, context='', missing=None):
     """Resolve a rule's ``{name, type}`` resource reference to ``{id, type}``.
 
     A peer name is looked up in ``peer_ids``, any other type (host, subnet,
-    domain) in ``resource_ids``, which maps a network resource name to its ID
-    or to the list of IDs that carry the name. A reference that states an
-    ``id`` keeps it, and a ``name`` given beside it is dropped.
+    domain) in ``resource_ids``, which maps a network resource name to the
+    IDs of the resources that carry it (see ``netbird_resource_ids``). A
+    reference that states an ``id`` keeps it, and a ``name`` given beside it
+    is dropped.
 
     Raises AnsibleFilterError if a name cannot be resolved to an ID, or
     appends to ``missing`` when collecting (see ``_resolve_names``). A name
@@ -89,11 +80,14 @@ def _resolve_resource_ref(resource, peer_ids, resource_ids=None, context='', mis
         return ref
     name = resource['name']
     if resource.get('type') == 'peer':
-        kind, ids = 'peer', _ids_named(peer_ids, name)
+        kind = 'peer'
+        ids = [peer_ids[name]] if name in peer_ids else []
         known_ids = set(peer_ids.values())
     else:
-        kind, ids = 'network resource', _ids_named(resource_ids, name)
-        known_ids = set(i for known in (resource_ids or {}) for i in _ids_named(resource_ids, known))
+        kind = 'network resource'
+        resource_ids = resource_ids or {}
+        ids = resource_ids.get(name) or []
+        known_ids = set(i for carried in resource_ids.values() for i in carried)
     if len(ids) > 1:
         raise AnsibleFilterError(
             "%s: %d network resources are named '%s', so the name does not "

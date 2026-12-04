@@ -404,8 +404,3 @@ class TestNetworkResourceByName:
     def test_resource_that_does_not_exist_yet_is_a_change(self):
         result = resource_diff({'name': 'new-host', 'type': 'host'}, {'id': 'res-1', 'type': 'host'})
         assert result['changed']['web-access'] == ['rule[web]: destination_resource changed']
-
-    def test_map_with_plain_id_values(self):
-        result = resource_diff({'name': 'intranet', 'type': 'host'}, {'id': 'res-1', 'type': 'host'},
-                               resource_ids={'intranet': 'res-1'})
-        assert result['unchanged'] == ['web-access']
