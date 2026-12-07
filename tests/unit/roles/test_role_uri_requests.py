@@ -16,7 +16,8 @@ Refusing redirects makes the URL matter: a ``netbird_api_url`` written with a
 trailing slash gives ``//api/...``, which NetBird Cloud answers with a
 redirect. Each task has to drop the slash, as the modules do.
 
-The task files are read as YAML. No request is made.
+The task files are read as YAML and each URL is rendered with Ansible's own
+templar. No request is made.
 """
 
 from __future__ import absolute_import, division, print_function
@@ -27,6 +28,16 @@ import os
 
 import pytest
 import yaml
+
+from ansible.parsing.dataloader import DataLoader
+from ansible.template import Templar
+
+try:
+    # ansible-core 2.19+ renders only template strings marked as trusted.
+    from ansible.template import trust_as_template
+except ImportError:
+    def trust_as_template(value):
+        return value
 
 ROLES = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'roles')
 URI = ('ansible.builtin.uri', 'uri')
@@ -67,6 +78,13 @@ def test_uri_task_does_not_follow_redirects(args):
     assert args.get('follow_redirects') == 'none'
 
 
+@pytest.mark.parametrize('api_url', [
+    'https://netbird.example.com',
+    'https://netbird.example.com/',
+    'https://netbird.example.com//',
+])
 @pytest.mark.parametrize('args', URI_TASKS)
-def test_uri_task_drops_a_trailing_slash_from_the_api_url(args):
-    assert args['url'].startswith("{{ netbird_api_url | regex_replace('/+$', '') }}/api/")
+def test_uri_task_drops_a_trailing_slash_from_the_api_url(args, api_url):
+    variables = {'netbird_api_url': api_url, 'item': {'id': 'net-1', 'name': 'office'}}
+    url = Templar(loader=DataLoader(), variables=variables).template(trust_as_template(args['url']))
+    assert url.startswith('https://netbird.example.com/api/networks/net-1/')
