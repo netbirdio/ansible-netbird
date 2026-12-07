@@ -829,7 +829,11 @@
 
     # --- 9. Policies (depend on groups, posture checks and network resources) ---
     # Fetched again here, not reused from pre-flight: the resources created in
-    # step 7 only now have IDs.
+    # step 7 only now have IDs. The map is read the way pre-flight read it, so
+    # a name pre-flight accepted resolves here: a network strict mode removes
+    # further down is left out, and a declared resource with no ID stands in
+    # under its name, which is the case under check mode, where step 7
+    # creates nothing.
     - name: Fetch networks for policy rules that name a resource
       community.ansible_netbird.netbird_info:
         resource: networks
@@ -852,7 +856,9 @@
           {{ netbird_policies | default([])
              | community.ansible_netbird.netbird_resolve_ids(
                  'policy', group_ids=group_ids, posture_check_ids=posture_check_ids, peer_ids=peer_ids,
-                 resource_ids=_network_resources | default([]) | community.ansible_netbird.netbird_resource_ids) }}
+                 resource_ids=_network_resources | default([])
+                 | community.ansible_netbird.netbird_resource_ids(
+                     declared=netbird_networks | default([]), strict=strict | bool)) }}
       when: commit | bool
 
     - name: Manage policies
