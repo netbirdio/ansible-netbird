@@ -411,6 +411,24 @@ class TestResourceNameMap:
         assert netbird_resource_ids(API_NETWORKS, declared=config) == {
             'intranet': ['res-0001'], 'office-lan': ['res-0002']}
 
+    def test_a_later_entry_without_a_resource_list_keeps_the_earlier_one(self):
+        config = [
+            {'name': 'lab', 'resources': [{'name': 'bench'}, {'name': 'wiki'}]},
+            {'name': 'lab', 'description': 'changed'},
+        ]
+        assert sorted(netbird_resource_ids(API_NETWORKS, declared=config)) == [
+            'bench', 'intranet', 'office-lan', 'wiki']
+
+    def test_new_names_that_differ_only_in_spaces_cannot_be_told_apart(self):
+        # Two networks may declare them, but a rule naming 'wiki' would match both.
+        config = [
+            {'name': 'office', 'resources': [{'name': 'intranet'}, {'name': 'office-lan'}, {'name': 'wiki'}]},
+            {'name': 'lab', 'resources': [{'name': 'bench'}, {'name': 'wiki '}]},
+        ]
+        ids = netbird_resource_ids(API_NETWORKS, declared=config)
+        assert len(ids['wiki']) == 2
+        assert len(ids['bench']) == 1
+
     def test_strict_apply_removes_networks_the_config_does_not_declare(self):
         # office is declared, lab and empty are not: strict mode deletes them.
         config = [{'name': 'office'}]

@@ -534,6 +534,26 @@ def _declared_resources(networks):
                 yield network.get('name', '<unnamed>'), _resource_name(resource), resource.get('name')
 
 
+def _final_networks(declared):
+    """The config's networks by name, each as the apply leaves it.
+
+    The entries are applied in order, so of a network declared more than once
+    the last entry counts. One without a ``resources`` list leaves the
+    resources alone: it keeps what an earlier entry declared, or nothing when
+    that entry removed the network.
+    """
+    final = {}
+    for network in declared or []:
+        if not isinstance(network, dict):
+            continue
+        earlier = final.get(network.get('name'))
+        if earlier is not None and not isinstance(network.get('resources'), list):
+            network = dict(network, resources=(
+                [] if earlier.get('state') == 'absent' else earlier.get('resources')))
+        final[network.get('name')] = network
+    return final
+
+
 def netbird_resource_ids(networks, declared=None, created=True, strict=False):
     """Map each network resource name to the IDs of the resources that carry it.
 
@@ -546,8 +566,8 @@ def netbird_resource_ids(networks, declared=None, created=True, strict=False):
             its resources, a network declared with a ``resources`` list keeps
             only the resources that list names, and a resource declared under
             a name that does not exist yet is added with a placeholder that
-            is no ID. A network declared more than once is read as its last
-            entry, the one applied last.
+            is no ID. Names two networks declare that differ only in
+            surrounding spaces are two resources, so they get two entries.
         created: false leaves out the resources that do not exist yet. The
             preview needs that: a name with no ID yet has to read as a change.
         strict: true when the apply removes what the config does not declare.
@@ -558,8 +578,7 @@ def netbird_resource_ids(networks, declared=None, created=True, strict=False):
         an account, so the list has one entry; more than one means the name
         cannot be used as a reference.
     """
-    config = dict((network.get('name'), network) for network in declared or []
-                  if isinstance(network, dict))
+    config = _final_networks(declared)
     ids = {}
     for network in networks or []:
         if not isinstance(network, dict):
@@ -578,8 +597,12 @@ def netbird_resource_ids(networks, declared=None, created=True, strict=False):
             if name and resource.get('id') and (kept is None or name in kept):
                 ids.setdefault(name, []).append(resource['id'])
     if created:
-        for _network, name, _written in _declared_resources(config.values()):
-            ids.setdefault(name, ['(new) %s' % name])
+        planned = {}
+        for _network, name, written in _declared_resources(config.values()):
+            planned.setdefault(name, set()).add(str(written))
+        for name, written in planned.items():
+            have = ids.setdefault(name, [])
+            have.extend(['(new) %s' % name] * (len(written) - len(have)))
     return ids
 
 
@@ -691,7 +714,7 @@ def netbird_value_problems(policies, setup_keys=None, networks=None):
                     "(0 means never expires; got %r)"
                     % (sk.get('name', '<unnamed>'), sk.get('expires_in')))
     declared_in = {}
-    for network, name, written in _declared_resources(networks):
+    for network, name, written in _declared_resources(_final_networks(networks).values()):
         declared_in.setdefault(name, []).append((network, written))
     for name, entries in declared_in.items():
         in_networks = [network for network, _written in entries]
