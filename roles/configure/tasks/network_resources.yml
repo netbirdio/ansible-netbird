@@ -15,6 +15,8 @@
       Authorization: "Token {{ netbird_api_token }}"
       Accept: "application/json"
     return_content: true
+    # The request carries the API token: a redirect must not be followed.
+    follow_redirects: none
     validate_certs: "{{ netbird_validate_certs | default(true) }}"
   loop: "{{ network_list }}"
   loop_control:

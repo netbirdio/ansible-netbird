@@ -16,16 +16,18 @@
 
 {# Network resource ID -> name, for the resources a rule can refer to by name. Names are trimmed, as the configure role and netbird_network read them. A resource keeps its ID in a rule when its name cannot identify it: the trimmed name is empty, or more than one resource has it. #}
 {% set _all_resource_names = {} %}
+{% set _name_uses = {} %}
 {% for _net in networks_enriched | default([], true) %}
 {% for _res in _net.resources | default([], true) %}
 {% if _res is mapping and _res.id is defined and _res.name | default('', true) | string | trim | length > 0 %}
 {% set _ = _all_resource_names.update({_res.id: _res.name | string | trim}) %}
+{% set _ = _name_uses.update({_res.name | string | trim: _name_uses.get(_res.name | string | trim, 0) + 1}) %}
 {% endif %}
 {% endfor %}
 {% endfor %}
 {% set _resource_names = {} %}
 {% for _res_id, _res_name in _all_resource_names.items() %}
-{% if (_all_resource_names.values() | select('equalto', _res_name) | list | length) == 1 %}
+{% if _name_uses[_res_name] == 1 %}
 {% set _ = _resource_names.update({_res_id: _res_name}) %}
 {% endif %}
 {% endfor %}

@@ -520,7 +520,8 @@ def _resource_name(resource):
 
 
 def _declared_resources(networks):
-    """Yield ``(network name, resource name)`` for named resources a config keeps.
+    """Yield ``(network name, resource name, name as written)`` for the named
+    resources a config keeps.
 
     A network declared ``state: absent`` is removed by the apply, so its
     resources are not counted.
@@ -530,7 +531,7 @@ def _declared_resources(networks):
             continue
         for resource in network.get('resources') or []:
             if _resource_name(resource):
-                yield network.get('name', '<unnamed>'), _resource_name(resource)
+                yield network.get('name', '<unnamed>'), _resource_name(resource), resource.get('name')
 
 
 def netbird_resource_ids(networks, declared=None, created=True, strict=False):
@@ -544,8 +545,9 @@ def netbird_resource_ids(networks, declared=None, created=True, strict=False):
             policies are resolved: a network declared ``state: absent`` loses
             its resources, a network declared with a ``resources`` list keeps
             only the resources that list names, and a resource declared under
-            a name that does not exist yet is added with the name standing in
-            for its ID.
+            a name that does not exist yet is added with a placeholder that
+            is no ID. A network declared more than once is read as its last
+            entry, the one applied last.
         created: false leaves out the resources that do not exist yet. The
             preview needs that: a name with no ID yet has to read as a change.
         strict: true when the apply removes what the config does not declare.
@@ -576,8 +578,8 @@ def netbird_resource_ids(networks, declared=None, created=True, strict=False):
             if name and resource.get('id') and (kept is None or name in kept):
                 ids.setdefault(name, []).append(resource['id'])
     if created:
-        for _network, name in _declared_resources(declared):
-            ids.setdefault(name, [name])
+        for _network, name, _written in _declared_resources(config.values()):
+            ids.setdefault(name, ['(new) %s' % name])
     return ids
 
 
@@ -637,7 +639,9 @@ def netbird_value_problems(policies, setup_keys=None, networks=None):
     catches inverted port ranges, which the NetBird API itself accepts silently.
     A network resource name may be declared once across ``networks``: the
     server refuses a second resource with a name, which would otherwise stop
-    the apply partway.
+    the apply partway. The server compares names as written, so two networks
+    may hold names that differ only in surrounding spaces; inside one network
+    netbird_network reads those as one name.
 
     CIDR / DNS-record / posture-check value validation is deliberately NOT done
     here: those rules are API-version-specific and reimplementing them risks
@@ -687,10 +691,12 @@ def netbird_value_problems(policies, setup_keys=None, networks=None):
                     "(0 means never expires; got %r)"
                     % (sk.get('name', '<unnamed>'), sk.get('expires_in')))
     declared_in = {}
-    for network, name in _declared_resources(networks):
-        declared_in.setdefault(name, []).append(network)
-    for name, in_networks in declared_in.items():
-        if len(in_networks) > 1:
+    for network, name, written in _declared_resources(networks):
+        declared_in.setdefault(name, []).append((network, written))
+    for name, entries in declared_in.items():
+        in_networks = [network for network, _written in entries]
+        if (len(set(in_networks)) < len(entries)
+                or len(set(str(written) for _network, written in entries)) < len(entries)):
             problems.append(
                 "network resource '%s' is declared %d times (in %s); a resource "
                 "name can be used once in an account"

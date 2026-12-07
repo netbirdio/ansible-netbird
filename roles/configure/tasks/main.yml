@@ -831,9 +831,9 @@
     # Fetched again here, not reused from pre-flight: the resources created in
     # step 7 only now have IDs. The map is read the way pre-flight read it, so
     # a name pre-flight accepted resolves here: a network strict mode removes
-    # further down is left out, and a declared resource with no ID stands in
-    # under its name, which is the case under check mode, where step 7
-    # creates nothing.
+    # further down is left out. A real run needs the ID of a live resource.
+    # Under --check step 7 creates nothing, so there a declared resource
+    # stands in with a placeholder.
     - name: Fetch networks for policy rules that name a resource
       community.ansible_netbird.netbird_info:
         resource: networks
@@ -858,7 +858,7 @@
                  'policy', group_ids=group_ids, posture_check_ids=posture_check_ids, peer_ids=peer_ids,
                  resource_ids=_network_resources | default([])
                  | community.ansible_netbird.netbird_resource_ids(
-                     declared=netbird_networks | default([]), strict=strict | bool)) }}
+                     declared=netbird_networks | default([]), created=ansible_check_mode, strict=strict | bool)) }}
       when: commit | bool
 
     - name: Manage policies
