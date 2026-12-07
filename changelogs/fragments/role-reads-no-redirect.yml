@@ -1,0 +1,5 @@
+security_fixes:
+  - configure role, export role - the reads of a network's routers and resources no longer follow a redirect. They
+    send the API token, and a redirect answer from the API URL would have sent it on to the redirect's target. A
+    ``netbird_api_url`` written with a trailing slash still works
+    (https://github.com/netbirdio/ansible-netbird/issues/130).
