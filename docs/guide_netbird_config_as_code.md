@@ -105,7 +105,7 @@ Resources are applied in dependency order (handled automatically):
 6. **Networks** — depends on groups
 7. **Service custom domains** — no dependencies (referenced by services)
 8. **Services** — depends on groups, network resources and custom domains
-9. **Policies** — depends on groups + posture checks
+9. **Policies** — depends on groups, posture checks and network resources
 10. **Agent Network guardrails and providers** — no dependencies
 11. **Agent Network settings** — no dependencies
 12. **Agent Network policies** — depends on groups, providers and guardrails
@@ -170,6 +170,42 @@ netbird_policies:
         action: "accept"
     state: present
 ```
+
+A rule can point at one peer or one network resource in place of a list of
+groups, with `source_resource` or `destination_resource`. Give the `name` and
+the `type` (`peer`, `host`, `subnet` or `domain`):
+
+```yaml
+    rules:
+      - name: "intranet-https"
+        sources:
+          - developers
+        destination_resource:
+          name: "intranet"            # network resource name, resolved to an ID at apply time
+          type: "host"
+        protocol: "tcp"
+        ports: ["443"]
+        action: "accept"
+```
+
+- The resource can be one that `networks.yml` declares in the same run:
+  networks are applied before policies.
+- A resource name is unique in an account, so the name needs no network. A
+  name that no resource has fails the pre-flight check, before anything is
+  changed. So does the name of a resource the same run removes (dropped
+  from its network, or with `strict` in a network the config does not
+  declare), a name that two resources carry, or one that `networks.yml`
+  declares twice.
+- Declare each network once. A network that appears more than once in
+  `networks.yml` fails the pre-flight check.
+- `id` in place of `name` still works, and wins when both are given. A
+  resource ID is only read from `id`, never from `name`. An export writes `id`
+  for a resource that has no name or shares its name with another.
+- Renaming a resource in `networks.yml` replaces it; update the name in the
+  rules that point at it in the same change.
+- To remove a resource together with a policy that points at it, set the
+  policy to `state: absent` in the same change. The rules of a policy being
+  removed are not checked, neither what they refer to nor their values.
 
 ### DNS Nameservers
 
@@ -454,6 +490,9 @@ distribution_groups:
   - production-servers
 source_posture_checks:
   - minimum-version
+destination_resource:
+  name: intranet                    # a peer or network resource, with its type
+  type: host
 ```
 
 > **Note:** Router `peer` values in networks remain as peer IDs because peers are dynamic (they register via setup keys). The export playbook annotates peer IDs with hostnames in comments for reference.

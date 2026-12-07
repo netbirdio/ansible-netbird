@@ -6,11 +6,31 @@
 #
 # Use plain group and posture check names — the playbook resolves them to IDs.
 # That includes the group names that key a netbird-ssh rule's authorized_groups.
+# A rule's source_resource / destination_resource names its peer or network
+# resource the same way. A network resource is written by id when it has no
+# name or shares its name with another resource.
 #
 # Total: {{ policies_data.data | length }} policies
 #
 # Reference: https://docs.netbird.io/api/resources/policies
 
+{# Network resource ID -> name, for the resources a rule can refer to by name. Names are trimmed, as the configure role and netbird_network read them. A resource keeps its ID in a rule when its name cannot identify it: the trimmed name is empty, or more than one resource has it. #}
+{% set _all_resource_names = {} %}
+{% set _name_uses = {} %}
+{% for _net in networks_enriched | default([], true) %}
+{% for _res in _net.resources | default([], true) %}
+{% if _res is mapping and _res.id is defined and _res.name | default('', true) | string | trim | length > 0 %}
+{% set _ = _all_resource_names.update({_res.id: _res.name | string | trim}) %}
+{% set _ = _name_uses.update({_res.name | string | trim: _name_uses.get(_res.name | string | trim, 0) + 1}) %}
+{% endif %}
+{% endfor %}
+{% endfor %}
+{% set _resource_names = {} %}
+{% for _res_id, _res_name in _all_resource_names.items() %}
+{% if _name_uses[_res_name] == 1 %}
+{% set _ = _resource_names.update({_res_id: _res_name}) %}
+{% endif %}
+{% endfor %}
 netbird_policies:
 {% for policy in policies_data.data | sort(attribute='name') %}
   - name: "{{ policy.name }}"
@@ -54,7 +74,11 @@ netbird_policies:
           type: "peer"
 {% elif _src_res is not none and _src_res is mapping %}
         source_resource:
+{% if _src_res.id in _resource_names %}
+          name: {{ _resource_names[_src_res.id] | to_yaml(default_style='"', width=1000000) | trim }}
+{% else %}
           id: "{{ _src_res.id }}"
+{% endif %}
           type: "{{ _src_res.type }}"
 {% endif %}
 {% set _dst_res = rule.destination_resource | default(rule.destinationResource | default(none)) %}
@@ -73,7 +97,11 @@ netbird_policies:
           type: "peer"
 {% elif _dst_res is not none and _dst_res is mapping %}
         destination_resource:
+{% if _dst_res.id in _resource_names %}
+          name: {{ _resource_names[_dst_res.id] | to_yaml(default_style='"', width=1000000) | trim }}
+{% else %}
           id: "{{ _dst_res.id }}"
+{% endif %}
           type: "{{ _dst_res.type }}"
 {% endif %}
         bidirectional: {{ rule.bidirectional | default(false) | lower }}
