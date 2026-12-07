@@ -1,4 +1,6 @@
 ---
+{# Every string goes through this, so that any text the server returns is read back as it was. #}
+{% macro quoted(value) %}{{ value | string | to_yaml(default_style='"', width=1000000) | trim }}{% endmacro %}
 # Posture Checks
 # Matches NetBird UI: Access Control > Posture Checks
 #
@@ -10,9 +12,9 @@
 
 netbird_posture_checks:
 {% for pc in posture_checks_data.data | sort(attribute='name') %}
-  - name: "{{ pc.name }}"
+  - name: {{ quoted(pc.name) }}
 {% if pc.description is defined and pc.description is not none and pc.description | length > 0 %}
-    description: "{{ pc.description }}"
+    description: {{ quoted(pc.description) }}
 {% endif %}
     checks:
 {{ pc.checks | to_nice_yaml(indent=2) | indent(6, first=true) }}

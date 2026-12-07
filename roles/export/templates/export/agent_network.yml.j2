@@ -1,4 +1,6 @@
 ---
+{# Every string goes through this, so that any text the server returns is read back as it was. #}
+{% macro quoted(value) %}{{ value | string | to_yaml(default_style='"', width=1000000) | trim }}{% endmacro %}
 # NetBird Agent Network Configuration
 # Exported from {{ netbird_api_url }} on {{ ansible_date_time.date }}
 #
@@ -37,7 +39,7 @@ netbird_an_settings: {}
 
 netbird_an_providers:
 {% for p in an_providers_data.data | default([]) | sort(attribute='name') %}
-  - name: {{ p.name | to_json }}
+  - name: {{ quoted(p.name) }}
     catalog_provider_id: {{ p.provider_id | to_json }}
     upstream_url: {{ p.upstream_url | to_json }}
     api_key: ""  # SEALED — set before applying
@@ -57,16 +59,16 @@ netbird_an_providers:
 {% endfor %}
 {% endif %}
 {% if p.identity_header_user_id is defined and p.identity_header_user_id %}
-    identity_header_user_id: {{ p.identity_header_user_id | to_json }}
+    identity_header_user_id: {{ quoted(p.identity_header_user_id) }}
 {% endif %}
 {% if p.identity_header_groups is defined and p.identity_header_groups %}
-    identity_header_groups: {{ p.identity_header_groups | to_json }}
+    identity_header_groups: {{ quoted(p.identity_header_groups) }}
 {% endif %}
 {% if p.models is defined %}
 {% if p.models | length > 0 %}
     models:
 {% for m in p.models %}
-      - id: {{ m.id | to_json }}
+      - id: {{ quoted(m.id) }}
         input_per_1k: {{ m.input_per_1k }}
         output_per_1k: {{ m.output_per_1k }}
 {% if m.cached_input_per_1k is defined %}
@@ -91,9 +93,9 @@ netbird_an_providers:
 
 netbird_an_guardrails:
 {% for g in an_guardrails_data.data | default([]) | sort(attribute='name') %}
-  - name: {{ g.name | to_json }}
+  - name: {{ quoted(g.name) }}
 {% if g.description is defined and g.description %}
-    description: {{ g.description | to_json }}
+    description: {{ quoted(g.description) }}
 {% endif %}
 {% if g.checks is defined %}
     checks:
@@ -103,7 +105,7 @@ netbird_an_guardrails:
 {% if g.checks.model_allowlist.models is defined and g.checks.model_allowlist.models | length > 0 %}
         models:
 {% for model in g.checks.model_allowlist.models %}
-          - {{ model | to_json }}
+          - {{ quoted(model) }}
 {% endfor %}
 {% endif %}
 {% endif %}
@@ -121,9 +123,9 @@ netbird_an_guardrails:
 
 netbird_an_policies:
 {% for pol in an_policies_data.data | default([]) | sort(attribute='name') %}
-  - name: {{ pol.name | to_json }}
+  - name: {{ quoted(pol.name) }}
 {% if pol.description is defined and pol.description %}
-    description: {{ pol.description | to_json }}
+    description: {{ quoted(pol.description) }}
 {% endif %}
 {% if pol.enabled is defined %}
     enabled: {{ pol.enabled | lower }}
@@ -131,19 +133,19 @@ netbird_an_policies:
 {% if pol.source_groups is defined and pol.source_groups | length > 0 %}
     source_groups:
 {% for gid in pol.source_groups %}
-      - {{ group_id_map[gid] | default(undef(hint='Export failed: source_groups references unresolved group ID ' ~ gid ~ ' in policy ' ~ pol.name)) | to_json }}
+      - {{ quoted(group_id_map[gid] | default(undef(hint='Export failed: source_groups references unresolved group ID ' ~ gid ~ ' in policy ' ~ pol.name))) }}
 {% endfor %}
 {% endif %}
 {% if pol.destination_provider_ids is defined and pol.destination_provider_ids | length > 0 %}
     destination_provider_ids:
 {% for pid in pol.destination_provider_ids %}
-      - {{ an_provider_id_map[pid] | default(undef(hint='Export failed: destination_provider_ids references unresolved provider ID ' ~ pid ~ ' in policy ' ~ pol.name)) | to_json }}
+      - {{ quoted(an_provider_id_map[pid] | default(undef(hint='Export failed: destination_provider_ids references unresolved provider ID ' ~ pid ~ ' in policy ' ~ pol.name))) }}
 {% endfor %}
 {% endif %}
 {% if pol.guardrail_ids is defined and pol.guardrail_ids | length > 0 %}
     guardrail_ids:
 {% for gid in pol.guardrail_ids %}
-      - {{ an_guardrail_id_map[gid] | default(undef(hint='Export failed: guardrail_ids references unresolved guardrail ID ' ~ gid ~ ' in policy ' ~ pol.name)) | to_json }}
+      - {{ quoted(an_guardrail_id_map[gid] | default(undef(hint='Export failed: guardrail_ids references unresolved guardrail ID ' ~ gid ~ ' in policy ' ~ pol.name))) }}
 {% endfor %}
 {% endif %}
 {% if pol.limits is defined %}
@@ -187,20 +189,20 @@ netbird_an_policies:
 
 netbird_an_budget_rules:
 {% for br in an_budget_rules_data.data | default([]) | sort(attribute='name') %}
-  - name: {{ br.name | to_json }}
+  - name: {{ quoted(br.name) }}
 {% if br.enabled is defined %}
     enabled: {{ br.enabled | lower }}
 {% endif %}
 {% if br.target_groups is defined and br.target_groups | length > 0 %}
     target_groups:
 {% for gid in br.target_groups %}
-      - {{ group_id_map[gid] | default(undef(hint='Export failed: target_groups references unresolved group ID ' ~ gid ~ ' in budget rule ' ~ br.name)) | to_json }}
+      - {{ quoted(group_id_map[gid] | default(undef(hint='Export failed: target_groups references unresolved group ID ' ~ gid ~ ' in budget rule ' ~ br.name))) }}
 {% endfor %}
 {% endif %}
 {% if br.target_users is defined and br.target_users | length > 0 %}
     target_users:
 {% for uid in br.target_users %}
-      - {{ uid | to_json }}
+      - {{ quoted(uid) }}
 {% endfor %}
 {% endif %}
 {% if br.limits is defined %}

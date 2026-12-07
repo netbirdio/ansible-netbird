@@ -1,0 +1,6 @@
+bugfixes:
+  - export role - a name, a description or other text that holds a double quote, a backslash or a line break is now
+    written so that it is read back as it was. Before, the exported file could not be loaded, or the text changed.
+    Group, posture check and peer names in lists are now quoted too, so a name such as ``yes`` or ``123`` stays text,
+    and a character outside the Basic Multilingual Plane, such as an emoji, is kept in agent network names
+    (https://github.com/netbirdio/ansible-netbird/issues/129).

@@ -1,4 +1,6 @@
 ---
+{# Every string goes through this, so that any text the server returns is read back as it was. #}
+{% macro quoted(value) %}{{ value | string | to_yaml(default_style='"', width=1000000) | trim }}{% endmacro %}
 # NetBird Reverse-Proxy Services
 # Exported from {{ netbird_api_url }} on {{ ansible_date_time.date }}
 #
@@ -22,12 +24,12 @@
 
 netbird_services:
 {% for svc in services_data.data | default([]) | sort(attribute='domain') %}
-  - domain: "{{ svc.domain }}"
+  - domain: {{ quoted(svc.domain) }}
 {% if svc.name is defined and svc.name != svc.domain %}
-    name: "{{ svc.name }}"
+    name: {{ quoted(svc.name) }}
 {% endif %}
 {% if svc.mode is defined and svc.mode != 'http' %}
-    mode: "{{ svc.mode }}"
+    mode: {{ quoted(svc.mode) }}
 {% endif %}
 {% if svc.private is defined %}
     private: {{ svc.private | lower }}
@@ -48,20 +50,20 @@ netbird_services:
     access_groups:
 {% for grp in svc.access_groups %}
 {% if grp is mapping %}
-      - {{ group_id_map[grp.id] | default(grp.id) }}
+      - {{ quoted(group_id_map[grp.id] | default(grp.id)) }}
 {% else %}
-      - {{ group_id_map[grp] | default(grp) }}
+      - {{ quoted(group_id_map[grp] | default(grp)) }}
 {% endif %}
 {% endfor %}
 {% endif %}
 {% if svc.targets is defined and svc.targets is not none and svc.targets | length > 0 %}
     targets:
 {% for target in svc.targets %}
-      - host: "{{ target.host }}"
+      - host: {{ quoted(target.host) }}
         port: {{ target.port }}
-        protocol: "{{ target.protocol | default('http') }}"
-        target_id: "{{ target.target_id }}"
-        target_type: "{{ target.target_type | default('subnet') }}"
+        protocol: {{ quoted(target.protocol | default('http')) }}
+        target_id: {{ quoted(target.target_id) }}
+        target_type: {{ quoted(target.target_type | default('subnet')) }}
         enabled: {{ target.enabled | default(true) | lower }}
 {# direct_upstream is always written: the API omits it when false, and a
    target that leaves it out keeps whatever the server has, so only a stated
@@ -72,18 +74,18 @@ netbird_services:
         skip_tls_verify: true
 {% endif %}
 {% if opts.path_rewrite is defined and opts.path_rewrite != 'preserve' %}
-        path_rewrite: "{{ opts.path_rewrite }}"
+        path_rewrite: {{ quoted(opts.path_rewrite) }}
 {% endif %}
 {% if opts.proxy_protocol | default(false) %}
         proxy_protocol: true
 {% endif %}
 {% if target.path is defined and target.path != '/' %}
-        path: "{{ target.path }}"
+        path: {{ quoted(target.path) }}
 {% endif %}
 {# Written for every target the server reports it on, inherit included, so
    applying the export enforces it rather than keeping a later dashboard edit. #}
 {% if target.access_action is defined and target.access_action not in [none, ''] %}
-        access_action: "{{ target.access_action }}"
+        access_action: {{ quoted(target.access_action) }}
 {% endif %}
 {% endfor %}
 {% endif %}
@@ -99,7 +101,7 @@ netbird_services:
 {% if bearer_groups | length > 0 %}
         distribution_groups:
 {% for gid in bearer_groups %}
-          - {{ group_id_map[gid] | default(gid) }}
+          - {{ quoted(group_id_map[gid] | default(gid)) }}
 {% endfor %}
 {% endif %}
 {% endif %}
@@ -116,8 +118,8 @@ netbird_services:
 netbird_service_domains:
 {% for dom in service_domains_data.data | default([]) | sort(attribute='domain') %}
 {% if dom.type | default('') == 'custom' %}
-  - domain: "{{ dom.domain }}"
-    target_cluster: "{{ dom.target_cluster }}"
+  - domain: {{ quoted(dom.domain) }}
+    target_cluster: {{ quoted(dom.target_cluster) }}
     state: present
 {% endif %}
 {% endfor %}
