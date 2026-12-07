@@ -60,6 +60,9 @@ netbird_settings:
 {% if s.lazy_connection_enabled is defined %}
   lazy_connection_enabled: {{ s.lazy_connection_enabled | lower }}
 {% endif %}
+{% if s.pq_mlkem_mode is defined %}
+  pq_mlkem_mode: "{{ s.pq_mlkem_mode }}"
+{% endif %}
 {% if s.auto_update_always is defined %}
   auto_update_always: {{ s.auto_update_always | lower }}
 {% endif %}

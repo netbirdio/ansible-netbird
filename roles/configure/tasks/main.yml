@@ -470,6 +470,7 @@
         network_range_v6: "{{ netbird_settings.network_range_v6 | default(omit) }}"
         ipv6_enabled_groups: "{{ netbird_settings.ipv6_enabled_groups | community.ansible_netbird.netbird_resolve_names(group_ids, 'group', 'settings ipv6_enabled_groups') if netbird_settings.ipv6_enabled_groups is defined else omit }}"
         lazy_connection_enabled: "{{ netbird_settings.lazy_connection_enabled | default(omit) }}"
+        pq_mlkem_mode: "{{ netbird_settings.pq_mlkem_mode | default(omit) }}"
         auto_update_always: "{{ netbird_settings.auto_update_always | default(omit) }}"
         auto_update_version: "{{ netbird_settings.auto_update_version | default(omit) }}"
         peer_expose_enabled: "{{ netbird_settings.peer_expose_enabled | default(omit) }}"

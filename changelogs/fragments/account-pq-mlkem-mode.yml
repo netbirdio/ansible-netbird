@@ -1,0 +1,6 @@
+minor_changes:
+  - netbird_account - new ``pq_mlkem_mode`` option to set the minimum ML-KEM
+    post-quantum mode of the account's peers. It requires NetBird 0.85.0 or
+    later, and the module fails if the server does not report the setting.
+  - configure role, export role - account settings now include
+    ``pq_mlkem_mode``.

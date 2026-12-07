@@ -565,6 +565,7 @@ Manage NetBird account settings.
     auto_update_always: true
     auto_update_version: "latest"
     peer_expose_enabled: true
+    pq_mlkem_mode: "permissive"  # NetBird 0.85.0 or later
     extra_peer_approval_enabled: false
     extra_network_traffic_logs_enabled: true
     state: present

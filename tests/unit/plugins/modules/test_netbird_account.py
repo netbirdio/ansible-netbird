@@ -107,6 +107,7 @@ def run_module(monkeypatch, params, existing=None):
         'auto_update_version': None,
         'peer_expose_enabled': None,
         'peer_expose_groups': None,
+        'pq_mlkem_mode': None,
     }
     full.update(params)
     module = DummyModule(full)
@@ -188,6 +189,32 @@ class TestExtraSettingsMergePreservesOmittedSubfields:
         }, existing=existing)
         assert settings is not None, "expected an update to be sent"
         assert settings['extra'] == {'peer_approval_enabled': True}
+
+
+class TestPqMlkemMode:
+    """The mode is sent when given, kept when not, and refused without server support."""
+
+    EXISTING = {'id': 'acc-3', 'settings': {'peer_login_expiration': 86400, 'pq_mlkem_mode': 'permissive'}}
+
+    @pytest.mark.parametrize('mode', ['off', 'strict'])
+    def test_given_mode_is_sent(self, monkeypatch, mode):
+        settings = run_module(monkeypatch, {'pq_mlkem_mode': mode}, existing=self.EXISTING)
+        assert settings == {'peer_login_expiration': 86400, 'pq_mlkem_mode': mode}
+
+    def test_current_mode_makes_no_update_call(self, monkeypatch):
+        assert run_module(monkeypatch, {'pq_mlkem_mode': 'permissive'}, existing=self.EXISTING) is None
+
+    def test_omitted_mode_is_kept(self, monkeypatch):
+        settings = run_module(monkeypatch, {'peer_login_expiration': 3600}, existing=self.EXISTING)
+        assert settings == {'peer_login_expiration': 3600, 'pq_mlkem_mode': 'permissive'}
+
+    def test_server_without_the_setting_gets_no_update(self, monkeypatch):
+        assert run_module(monkeypatch, {'pq_mlkem_mode': 'strict', 'peer_login_expiration': 3600}) is None
+
+    def test_omitted_mode_is_not_sent_to_a_server_without_it(self, monkeypatch):
+        settings = run_module(monkeypatch, {'peer_login_expiration': 3600})
+        assert settings is not None, "expected an update to be sent"
+        assert 'pq_mlkem_mode' not in settings
 
 
 class TestNoSpuriousUpdate:

@@ -22,6 +22,7 @@ netbird_settings: {}
   # network_range_v6: "fd00:1234:5678::/64"
   # ipv6_enabled_groups: []
   # lazy_connection_enabled: false
+  # pq_mlkem_mode: "permissive"           # "off", "permissive" or "strict"
   # auto_update_always: true
   # auto_update_version: "latest"
   # peer_expose_enabled: true

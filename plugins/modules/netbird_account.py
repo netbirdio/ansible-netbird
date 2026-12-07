@@ -140,6 +140,16 @@ options:
       - If empty, all peers are allowed when peer expose is enabled.
     type: list
     elements: str
+  pq_mlkem_mode:
+    description:
+      - Minimum ML-KEM post-quantum mode for peers that support it. The setting is experimental in NetBird.
+      - A peer runs the stricter of this mode and its local setting, so V(off) never turns ML-KEM off on a peer.
+      - V(strict) blocks traffic to a peer until the ML-KEM key is established. Embedded proxy peers run at most V(permissive).
+      - If not given, the account's current mode is kept.
+      - Requires NetBird 0.85.0 or later. The module fails if the server does not report the setting.
+    type: str
+    choices: ['off', 'permissive', 'strict']
+    version_added: "1.6.0"
 extends_documentation_fragment:
   - community.ansible_netbird.netbird
 attributes:
@@ -188,6 +198,13 @@ EXAMPLES = r'''
     peer_login_expiration: 604800
     peer_inactivity_expiration_enabled: true
     peer_inactivity_expiration: 2592000
+    state: present
+
+- name: Run ML-KEM between the peers that support it
+  community.ansible_netbird.netbird_account:
+    api_url: "https://netbird.example.com"
+    api_token: "{{ netbird_token }}"
+    pq_mlkem_mode: "permissive"
     state: present
 
 - name: Delete an account (use with caution)
@@ -244,6 +261,9 @@ account:
         dns_domain:
           description: Custom DNS domain.
           type: str
+        pq_mlkem_mode:
+          description: Minimum ML-KEM post-quantum mode. Not reported by servers older than NetBird 0.85.0.
+          type: str
 '''
 
 from ansible.module_utils.basic import AnsibleModule
@@ -274,7 +294,8 @@ def build_settings_update(module):
         'network_range': 'network_range',
         'network_range_v6': 'network_range_v6',
         'ipv6_enabled_groups': 'ipv6_enabled_groups',
-        'lazy_connection_enabled': 'lazy_connection_enabled'
+        'lazy_connection_enabled': 'lazy_connection_enabled',
+        'pq_mlkem_mode': 'pq_mlkem_mode'
     }
 
     for param, api_field in param_mapping.items():
@@ -352,7 +373,8 @@ def run_module():
         auto_update_always=dict(type='bool'),
         auto_update_version=dict(type='str'),
         peer_expose_enabled=dict(type='bool'),
-        peer_expose_groups=dict(type='list', elements='str')
+        peer_expose_groups=dict(type='list', elements='str'),
+        pq_mlkem_mode=dict(type='str', choices=['off', 'permissive', 'strict'])
     )
 
     module = AnsibleModule(
@@ -408,6 +430,11 @@ def run_module():
 
         if desired_settings:
             current_settings = account.get('settings', {})
+
+            # A server without the setting accepts the update and ignores the
+            # field, so the task would report a change that never happens.
+            if 'pq_mlkem_mode' in desired_settings and 'pq_mlkem_mode' not in current_settings:
+                module.fail_json(msg="pq_mlkem_mode requires NetBird 0.85.0 or later: the server does not report this setting")
 
             if settings_need_update(current_settings, desired_settings):
                 if not module.check_mode:
