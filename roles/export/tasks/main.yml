@@ -102,13 +102,16 @@
 
     - name: Fetch routers for each network
       ansible.builtin.uri:
-        url: "{{ netbird_api_url }}/api/networks/{{ item.id }}/routers"
+        # No trailing slash, as the modules read the URL: "//api" is redirected.
+        url: "{{ netbird_api_url | regex_replace('/+$', '') }}/api/networks/{{ item.id }}/routers"
         method: GET
         headers:
           Authorization: "Token {{ netbird_api_token }}"
           Accept: "application/json"
         validate_certs: "{{ netbird_validate_certs }}"
         return_content: true
+        # The request carries the API token: a redirect must not be followed.
+        follow_redirects: none
       loop: "{{ networks_data.data }}"
       loop_control:
         label: "{{ item.name }}"
@@ -118,13 +121,16 @@
 
     - name: Fetch resources for each network
       ansible.builtin.uri:
-        url: "{{ netbird_api_url }}/api/networks/{{ item.id }}/resources"
+        # No trailing slash, as the modules read the URL: "//api" is redirected.
+        url: "{{ netbird_api_url | regex_replace('/+$', '') }}/api/networks/{{ item.id }}/resources"
         method: GET
         headers:
           Authorization: "Token {{ netbird_api_token }}"
           Accept: "application/json"
         validate_certs: "{{ netbird_validate_certs }}"
         return_content: true
+        # The request carries the API token: a redirect must not be followed.
+        follow_redirects: none
       loop: "{{ networks_data.data }}"
       loop_control:
         label: "{{ item.name }}"
