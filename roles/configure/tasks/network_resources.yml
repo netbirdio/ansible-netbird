@@ -9,7 +9,8 @@
 # run creates have their IDs.
 - name: Fetch resources of each network
   ansible.builtin.uri:
-    url: "{{ netbird_api_url }}/api/networks/{{ item.id }}/resources"
+    # No trailing slash, as the modules read the URL: "//api" is redirected.
+    url: "{{ netbird_api_url | regex_replace('/+$', '') }}/api/networks/{{ item.id }}/resources"
     method: GET
     headers:
       Authorization: "Token {{ netbird_api_token }}"

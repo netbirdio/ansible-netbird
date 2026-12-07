@@ -453,6 +453,11 @@ class TestResourceRefsInConfig:
         ]
         assert netbird_resource_refs(policies) == ['intranet', 'wiki']
 
+    def test_a_name_yaml_reads_as_a_number_is_still_a_reference(self):
+        # `name: 0` reaches the filters as the number 0; the resolver looks
+        # up '0', so the resources have to be fetched for it too.
+        assert netbird_resource_refs([resource_policy(name=0, type='host')]) == [0]
+
     def test_peer_group_and_id_references_are_not_listed(self):
         policies = [
             resource_policy(name='server-1', type='peer'),

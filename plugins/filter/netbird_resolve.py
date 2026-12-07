@@ -604,7 +604,8 @@ def netbird_resource_refs(policies):
                 continue
             for field in ('source_resource', 'destination_resource'):
                 ref = rule.get(field)
-                if (isinstance(ref, dict) and ref.get('name') and not ref.get('id')
+                # 'name' present, as the resolver reads it: YAML's `name: 0` counts.
+                if (isinstance(ref, dict) and 'name' in ref and not ref.get('id')
                         and ref.get('type') != 'peer' and ref['name'] not in names):
                     names.append(ref['name'])
     return names
