@@ -420,6 +420,14 @@ class TestResourceNameMap:
         assert len(ids['intranet']) == 2
         assert ids['bench'] == ['res-0003']
 
+    def test_a_declared_name_yaml_reads_as_a_number_is_a_name(self):
+        # netbird_network creates `name: 0` as the resource '0'.
+        config = [{'name': 'lab', 'resources': [{'name': 'bench'}, {'name': 0}]}]
+        ids = netbird_resource_ids(API_NETWORKS, declared=config)
+        assert len(ids['0']) == 1
+        policy = resource_policy(name=0, type='host')
+        assert netbird_missing_refs([policy], 'policy', group_ids=GROUP_IDS, resource_ids=ids) == []
+
     def test_resource_moved_to_another_network_is_one_planned_resource(self):
         config = [
             {'name': 'office', 'resources': [{'name': 'office-lan'}]},

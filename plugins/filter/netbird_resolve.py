@@ -514,9 +514,9 @@ def netbird_missing_names(name_list, id_map, kind='group', context=''):
 
 def _resource_name(resource):
     """A resource's name the way ``netbird_network`` matches it: trimmed."""
-    if not isinstance(resource, dict):
+    if not isinstance(resource, dict) or resource.get('name') is None:
         return ''
-    return str(resource.get('name') or '').strip()
+    return str(resource['name']).strip()
 
 
 def _declared_resources(networks):
