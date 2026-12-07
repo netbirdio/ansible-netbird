@@ -402,23 +402,6 @@ class TestResourceNameMap:
         # still show as a change under check mode.
         assert placeholder[0] not in ('intranet', 'res-0001')
 
-    def test_a_network_declared_twice_is_read_as_its_last_entry(self):
-        # The entries are applied in order, so the second one removes 'wiki'.
-        config = [
-            {'name': 'lab', 'resources': [{'name': 'wiki'}]},
-            {'name': 'lab', 'resources': []},
-        ]
-        assert netbird_resource_ids(API_NETWORKS, declared=config) == {
-            'intranet': ['res-0001'], 'office-lan': ['res-0002']}
-
-    def test_a_later_entry_without_a_resource_list_keeps_the_earlier_one(self):
-        config = [
-            {'name': 'lab', 'resources': [{'name': 'bench'}, {'name': 'wiki'}]},
-            {'name': 'lab', 'description': 'changed'},
-        ]
-        assert sorted(netbird_resource_ids(API_NETWORKS, declared=config)) == [
-            'bench', 'intranet', 'office-lan', 'wiki']
-
     def test_new_names_that_differ_only_in_spaces_cannot_be_told_apart(self):
         # Two networks may declare them, but a rule naming 'wiki' would match both.
         config = [
@@ -428,6 +411,21 @@ class TestResourceNameMap:
         ids = netbird_resource_ids(API_NETWORKS, declared=config)
         assert len(ids['wiki']) == 2
         assert len(ids['bench']) == 1
+
+    def test_new_name_that_differs_in_spaces_from_one_kept_in_another_network(self):
+        # office keeps 'intranet'; lab gets a new 'intranet '. A rule naming
+        # 'intranet' would match both once lab is applied.
+        config = [{'name': 'lab', 'resources': [{'name': 'bench'}, {'name': 'intranet '}]}]
+        ids = netbird_resource_ids(API_NETWORKS, declared=config)
+        assert len(ids['intranet']) == 2
+        assert ids['bench'] == ['res-0003']
+
+    def test_resource_moved_to_another_network_is_one_planned_resource(self):
+        config = [
+            {'name': 'office', 'resources': [{'name': 'office-lan'}]},
+            {'name': 'lab', 'resources': [{'name': 'bench'}, {'name': 'intranet'}]},
+        ]
+        assert len(netbird_resource_ids(API_NETWORKS, declared=config)['intranet']) == 1
 
     def test_strict_apply_removes_networks_the_config_does_not_declare(self):
         # office is declared, lab and empty are not: strict mode deletes them.
@@ -512,6 +510,17 @@ class TestDuplicateDeclaredResourceNames:
         problems = netbird_value_problems([], networks=networks)
         assert len(problems) == 1
         assert "'wiki'" in problems[0]
+
+    @pytest.mark.parametrize('second', [
+        {'name': 'lab', 'description': 'again'},
+        {'name': 'lab', 'resources': []},
+        {'name': 'lab', 'state': 'absent'},
+    ])
+    def test_a_network_declared_more_than_once_is_a_problem(self, second):
+        networks = [{'name': 'lab', 'resources': [{'name': 'wiki'}]}, {'name': 'office'}, second]
+        problems = netbird_value_problems([], networks=networks)
+        assert len(problems) == 1
+        assert "network 'lab' is declared 2 times" in problems[0]
 
     def test_in_two_networks_such_names_are_two_resources_to_the_server(self):
         # The server compares names as stored, so an account can hold both,

@@ -196,6 +196,8 @@ the `type` (`peer`, `host`, `subnet` or `domain`):
   from its network, or with `strict` in a network the config does not
   declare), a name that two resources carry, or one that `networks.yml`
   declares twice.
+- Declare each network once. A network that appears more than once in
+  `networks.yml` fails the pre-flight check.
 - `id` in place of `name` still works, and wins when both are given. A
   resource ID is only read from `id`, never from `name`. An export writes `id`
   for a resource that has no name or shares its name with another.

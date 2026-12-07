@@ -534,26 +534,6 @@ def _declared_resources(networks):
                 yield network.get('name', '<unnamed>'), _resource_name(resource), resource.get('name')
 
 
-def _final_networks(declared):
-    """The config's networks by name, each as the apply leaves it.
-
-    The entries are applied in order, so of a network declared more than once
-    the last entry counts. One without a ``resources`` list leaves the
-    resources alone: it keeps what an earlier entry declared, or nothing when
-    that entry removed the network.
-    """
-    final = {}
-    for network in declared or []:
-        if not isinstance(network, dict):
-            continue
-        earlier = final.get(network.get('name'))
-        if earlier is not None and not isinstance(network.get('resources'), list):
-            network = dict(network, resources=(
-                [] if earlier.get('state') == 'absent' else earlier.get('resources')))
-        final[network.get('name')] = network
-    return final
-
-
 def netbird_resource_ids(networks, declared=None, created=True, strict=False):
     """Map each network resource name to the IDs of the resources that carry it.
 
@@ -566,8 +546,10 @@ def netbird_resource_ids(networks, declared=None, created=True, strict=False):
             its resources, a network declared with a ``resources`` list keeps
             only the resources that list names, and a resource declared under
             a name that does not exist yet is added with a placeholder that
-            is no ID. Names two networks declare that differ only in
-            surrounding spaces are two resources, so they get two entries.
+            is no ID, also when another network keeps a resource of that
+            name: the two are then two resources, and the name is ambiguous.
+            Pre-flight refuses a network declared more than once, so each
+            name is read from its one entry.
         created: false leaves out the resources that do not exist yet. The
             preview needs that: a name with no ID yet has to read as a change.
         strict: true when the apply removes what the config does not declare.
@@ -578,8 +560,10 @@ def netbird_resource_ids(networks, declared=None, created=True, strict=False):
         an account, so the list has one entry; more than one means the name
         cannot be used as a reference.
     """
-    config = _final_networks(declared)
+    config = dict((network.get('name'), network) for network in declared or []
+                  if isinstance(network, dict))
     ids = {}
+    surviving = set()
     for network in networks or []:
         if not isinstance(network, dict):
             continue
@@ -596,13 +580,11 @@ def netbird_resource_ids(networks, declared=None, created=True, strict=False):
             name = _resource_name(resource)
             if name and resource.get('id') and (kept is None or name in kept):
                 ids.setdefault(name, []).append(resource['id'])
+                surviving.add((network.get('name'), name))
     if created:
-        planned = {}
-        for _network, name, written in _declared_resources(config.values()):
-            planned.setdefault(name, set()).add(str(written))
-        for name, written in planned.items():
-            have = ids.setdefault(name, [])
-            have.extend(['(new) %s' % name] * (len(written) - len(have)))
+        for network, name, _written in _declared_resources(declared):
+            if (network, name) not in surviving:
+                ids.setdefault(name, []).append('(new) %s' % name)
     return ids
 
 
@@ -662,7 +644,9 @@ def netbird_value_problems(policies, setup_keys=None, networks=None):
     catches inverted port ranges, which the NetBird API itself accepts silently.
     A network resource name may be declared once across ``networks``: the
     server refuses a second resource with a name, which would otherwise stop
-    the apply partway. The server compares names as written, so two networks
+    the apply partway. A network itself may be declared once: its entries
+    would be applied one after the other, and what the account ends up with
+    could not be checked beforehand. The server compares names as written, so two networks
     may hold names that differ only in surrounding spaces; inside one network
     netbird_network reads those as one name.
 
@@ -714,7 +698,12 @@ def netbird_value_problems(policies, setup_keys=None, networks=None):
                     "(0 means never expires; got %r)"
                     % (sk.get('name', '<unnamed>'), sk.get('expires_in')))
     declared_in = {}
-    for network, name, written in _declared_resources(_final_networks(networks).values()):
+    network_names = [network.get('name') for network in networks or [] if isinstance(network, dict)]
+    for name in sorted(set(name for name in network_names if network_names.count(name) > 1), key=str):
+        problems.append(
+            "network '%s' is declared %d times; declare each network once"
+            % (name, network_names.count(name)))
+    for network, name, written in _declared_resources(networks):
         declared_in.setdefault(name, []).append((network, written))
     for name, entries in declared_in.items():
         in_networks = [network for network, _written in entries]

@@ -11,6 +11,9 @@ minor_changes:
   - configure role - a network resource name declared more than once in the config's networks fails the pre-flight
     check. The server refuses a second resource with the same name, which stopped the apply partway
     (https://github.com/netbirdio/ansible-netbird/issues/127).
+  - configure role - a network declared more than once in ``netbird_networks`` fails the pre-flight check. Its
+    entries were applied one after the other, so the result could not be checked before the apply
+    (https://github.com/netbirdio/ansible-netbird/issues/127).
   - configure role - the rules of a policy whose ``state`` is ``absent`` are no longer resolved or checked, references and values alike. A policy
     could not be removed while one of its rules still referred to something that no longer existed
     (https://github.com/netbirdio/ansible-netbird/issues/127).
