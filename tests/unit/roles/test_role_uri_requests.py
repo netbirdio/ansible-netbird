@@ -38,8 +38,7 @@ def walk(tasks):
             continue
         yield task
         for section in ('block', 'rescue', 'always'):
-            for nested in walk(task.get(section)):
-                yield nested
+            yield from walk(task.get(section))
 
 
 def uri_tasks():
