@@ -49,8 +49,8 @@
       {% set result = {} -%}
       {% for net in api_networks.data | default([]) -%}
         {% set routers = (preview_network_routers.results[loop.index0].json | default([])) if preview_network_routers is defined and preview_network_routers.results is defined else [] -%}
-        {% set from_pre_flight = (_network_resources | default([]) | selectattr('name', 'equalto', net.name) | list) if _pf_resource_refs | default([]) | length > 0 else [] -%}
-        {% set resources = from_pre_flight[0].resources if from_pre_flight else ((preview_network_resources.results[loop.index0].json | default([])) if preview_network_resources is defined and preview_network_resources.results is defined else (net.resources | default([], true))) -%}
+        {% set fetched = _network_resources | default([]) | selectattr('name', 'equalto', net.name) | list -%}
+        {% set resources = fetched[0].resources if fetched else (net.resources | default([], true)) -%}
         {% set _ = result.update({net.name: net | combine({'routers': routers, 'resources': resources})}) -%}
       {% endfor -%}
       {{ result | to_json | from_json }}

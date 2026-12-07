@@ -243,8 +243,16 @@
       ansible.builtin.set_fact:
         _pf_resource_refs: "{{ netbird_policies | default([]) | community.ansible_netbird.netbird_resource_refs }}"
 
+    - name: "Pre-flight: fetch current networks"
+      community.ansible_netbird.netbird_info:
+        resource: networks
+      register: _pf_networks
+      when: _pf_resource_refs | length > 0
+
     - name: "Pre-flight: fetch current network resources"
       ansible.builtin.include_tasks: network_resources.yml
+      vars:
+        network_list: "{{ _pf_networks.data | default([]) }}"
       when: _pf_resource_refs | length > 0
 
     - name: "Pre-flight: collect names this run will create"
@@ -273,18 +281,21 @@
         _pf_peer_ids: >-
           {{ dict(_pf_peers.data | map(attribute='hostname') | zip(_pf_peers.data | map(attribute='id')))
              | combine(dict(_pf_peers.data | map(attribute='name') | zip(_pf_peers.data | map(attribute='id')))) }}
-        # Resource name -> IDs, as the account will be once the config's
-        # networks are applied, which is when the policies are resolved. A
-        # resource they declare under a new name is a valid reference; one
-        # they remove is not, or the apply would fail after removing it.
+        # Resource name -> IDs, as the account will be once this run is
+        # over. A resource the config's networks declare under a new name is
+        # a valid reference. One the run removes is not: dropped from its
+        # network's list, in a network set absent, or, in strict mode, in a
+        # network the config does not declare.
         _pf_resource_ids: >-
           {{ _network_resources | default([])
-             | community.ansible_netbird.netbird_resource_ids(declared=netbird_networks | default([])) }}
+             | community.ansible_netbird.netbird_resource_ids(
+                 declared=netbird_networks | default([]), strict=strict | bool) }}
         # The same for the preview, without the resources still to be
         # created: a rule naming one of those will change.
         _pf_kept_resource_ids: >-
           {{ _network_resources | default([])
-             | community.ansible_netbird.netbird_resource_ids(declared=netbird_networks | default([]), created=false) }}
+             | community.ansible_netbird.netbird_resource_ids(
+                 declared=netbird_networks | default([]), created=false, strict=strict | bool) }}
         _pf_an_provider_ids: >-
           {{ dict(_pf_created_an_providers | zip(_pf_created_an_providers)) }}
         _pf_an_guardrail_ids: >-
@@ -602,24 +613,13 @@
 
     # The networks list carries resource IDs only; the preview compares
     # each resource's address, description, enabled flag and groups.
+    # Pre-flight has read them already when a policy rule names one.
     - name: Fetch resources for each network (preview diff)
-      ansible.builtin.uri:
-        url: "{{ netbird_api_url }}/api/networks/{{ item.id }}/resources"
-        method: GET
-        headers:
-          Authorization: "Token {{ netbird_api_token }}"
-          Accept: "application/json"
-        return_content: true
-        validate_certs: "{{ netbird_validate_certs | default(true) }}"
-      loop: "{{ api_networks.data | default([]) }}"
-      loop_control:
-        label: "{{ item.name }}"
-      register: preview_network_resources
-      no_log: true
+      ansible.builtin.include_tasks: network_resources.yml
+      vars:
+        network_list: "{{ api_networks.data | default([]) }}"
       when:
         - not commit | bool
-        - api_networks.data | default([]) | length > 0
-        # Pre-flight has read them already when a policy rule names one.
         - _pf_resource_refs | length == 0
 
     - name: Fetch current DNS zones
@@ -830,8 +830,18 @@
     # --- 9. Policies (depend on groups, posture checks and network resources) ---
     # Fetched again here, not reused from pre-flight: the resources created in
     # step 7 only now have IDs.
+    - name: Fetch networks for policy rules that name a resource
+      community.ansible_netbird.netbird_info:
+        resource: networks
+      register: _applied_networks
+      when:
+        - commit | bool
+        - _pf_resource_refs | length > 0
+
     - name: Fetch network resources for policy rules that name one
       ansible.builtin.include_tasks: network_resources.yml
+      vars:
+        network_list: "{{ _applied_networks.data | default([]) }}"
       when:
         - commit | bool
         - _pf_resource_refs | length > 0

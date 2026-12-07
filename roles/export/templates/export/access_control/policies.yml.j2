@@ -14,12 +14,12 @@
 #
 # Reference: https://docs.netbird.io/api/resources/policies
 
-{# Network resource ID -> name, for the resources a rule can refer to by name. A resource keeps its ID in a rule when its name cannot identify it: it has no name, or more than one resource has the name. #}
+{# Network resource ID -> name, for the resources a rule can refer to by name. Names are trimmed, as the configure role and netbird_network read them. A resource keeps its ID in a rule when its name cannot identify it: the trimmed name is empty, or more than one resource has it. #}
 {% set _all_resource_names = {} %}
 {% for _net in networks_enriched | default([], true) %}
 {% for _res in _net.resources | default([], true) %}
-{% if _res is mapping and _res.id is defined and _res.name | default('', true) | length > 0 %}
-{% set _ = _all_resource_names.update({_res.id: _res.name}) %}
+{% if _res is mapping and _res.id is defined and _res.name | default('', true) | string | trim | length > 0 %}
+{% set _ = _all_resource_names.update({_res.id: _res.name | string | trim}) %}
 {% endif %}
 {% endfor %}
 {% endfor %}
@@ -73,7 +73,7 @@ netbird_policies:
 {% elif _src_res is not none and _src_res is mapping %}
         source_resource:
 {% if _src_res.id in _resource_names %}
-          name: {{ _resource_names[_src_res.id] | to_json(ensure_ascii=False) }}
+          name: {{ _resource_names[_src_res.id] | to_yaml(default_style='"', width=1000000) | trim }}
 {% else %}
           id: "{{ _src_res.id }}"
 {% endif %}
@@ -96,7 +96,7 @@ netbird_policies:
 {% elif _dst_res is not none and _dst_res is mapping %}
         destination_resource:
 {% if _dst_res.id in _resource_names %}
-          name: {{ _resource_names[_dst_res.id] | to_json(ensure_ascii=False) }}
+          name: {{ _resource_names[_dst_res.id] | to_yaml(default_style='"', width=1000000) | trim }}
 {% else %}
           id: "{{ _dst_res.id }}"
 {% endif %}

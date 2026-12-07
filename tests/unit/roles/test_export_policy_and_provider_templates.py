@@ -212,6 +212,39 @@ class TestPolicyNetworkResourceByName:
         rule = export_resource_rule(field, {'id': 'res-1', 'type': 'host'}, networks_enriched=networks)
         assert rule[key] == {'name': u'intranet \U0001F6DC caf\u00e9', 'type': 'host'}
 
+    @pytest.mark.parametrize('name', [
+        u'a\u0085b', u'a\u2028b', u'a\x7fb', u'tab\there', u'say "hi" \\ there', u'#not a comment',
+        u'x' * 300, u'intranet \U0001F6DC',
+    ])
+    def test_any_name_is_read_back_exactly(self, name):
+        networks = [{'id': 'net-1', 'name': 'office', 'resources': [
+            {'id': 'res-1', 'name': name, 'type': 'host'}]}]
+        rule = export_resource_rule('destinationResource', {'id': 'res-1', 'type': 'host'},
+                                    networks_enriched=networks)
+        assert rule['destination_resource'] == {'name': name, 'type': 'host'}
+
+    def test_a_name_is_written_trimmed_as_the_apply_reads_it(self):
+        networks = [{'id': 'net-1', 'name': 'office', 'resources': [
+            {'id': 'res-1', 'name': ' intranet ', 'type': 'host'}]}]
+        rule = export_resource_rule('destinationResource', {'id': 'res-1', 'type': 'host'},
+                                    networks_enriched=networks)
+        assert rule['destination_resource'] == {'name': 'intranet', 'type': 'host'}
+
+    def test_a_name_of_only_spaces_keeps_the_id(self):
+        networks = [{'id': 'net-1', 'name': 'office', 'resources': [
+            {'id': 'res-1', 'name': '   ', 'type': 'host'}]}]
+        rule = export_resource_rule('destinationResource', {'id': 'res-1', 'type': 'host'},
+                                    networks_enriched=networks)
+        assert rule['destination_resource'] == {'id': 'res-1', 'type': 'host'}
+
+    def test_names_that_differ_only_in_surrounding_spaces_keep_their_ids(self):
+        networks = [{'id': 'net-1', 'name': 'office', 'resources': [
+            {'id': 'res-1', 'name': 'wiki', 'type': 'host'},
+            {'id': 'res-2', 'name': ' wiki ', 'type': 'host'}]}]
+        rule = export_resource_rule('destinationResource', {'id': 'res-2', 'type': 'host'},
+                                    networks_enriched=networks)
+        assert rule['destination_resource'] == {'id': 'res-2', 'type': 'host'}
+
     def test_an_account_with_no_networks(self):
         rule = export_resource_rule('destinationResource', {'id': 'res-1', 'type': 'host'},
                                     networks_enriched=[])

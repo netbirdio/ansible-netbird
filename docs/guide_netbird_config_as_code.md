@@ -192,8 +192,9 @@ the `type` (`peer`, `host`, `subnet` or `domain`):
   networks are applied before policies.
 - A resource name is unique in an account, so the name needs no network. A
   name that no resource has fails the pre-flight check, before anything is
-  changed. So does the name of a resource the same config removes from its
-  network, a name that two resources carry, or one that `networks.yml`
+  changed. So does the name of a resource the same run removes (dropped
+  from its network, or with `strict` in a network the config does not
+  declare), a name that two resources carry, or one that `networks.yml`
   declares twice.
 - `id` in place of `name` still works, and wins when both are given. A
   resource ID is only read from `id`, never from `name`. An export writes `id`
@@ -202,7 +203,7 @@ the `type` (`peer`, `host`, `subnet` or `domain`):
   rules that point at it in the same change.
 - To remove a resource together with a policy that points at it, set the
   policy to `state: absent` in the same change. The rules of a policy being
-  removed are not checked.
+  removed are not checked, neither what they refer to nor their values.
 
 ### DNS Nameservers
 

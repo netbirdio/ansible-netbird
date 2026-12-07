@@ -533,7 +533,7 @@ def _declared_resources(networks):
                 yield network.get('name', '<unnamed>'), _resource_name(resource)
 
 
-def netbird_resource_ids(networks, declared=None, created=True):
+def netbird_resource_ids(networks, declared=None, created=True, strict=False):
     """Map each network resource name to the IDs of the resources that carry it.
 
     Args:
@@ -548,6 +548,8 @@ def netbird_resource_ids(networks, declared=None, created=True):
             for its ID.
         created: false leaves out the resources that do not exist yet. The
             preview needs that: a name with no ID yet has to read as a change.
+        strict: true when the apply removes what the config does not declare.
+            A network the config does not name then loses its resources too.
 
     Returns:
         dict of name -> list of IDs. The server keeps resource names unique in
@@ -560,7 +562,10 @@ def netbird_resource_ids(networks, declared=None, created=True):
     for network in networks or []:
         if not isinstance(network, dict):
             continue
-        wanted = config.get(network.get('name')) or {}
+        wanted = config.get(network.get('name'))
+        if wanted is None and strict:
+            continue
+        wanted = wanted or {}
         if wanted.get('state') == 'absent':
             continue
         kept = None
@@ -641,7 +646,8 @@ def netbird_value_problems(policies, setup_keys=None, networks=None):
     """
     problems = []
     for pol in policies or []:
-        if not isinstance(pol, dict):
+        # A policy being removed is deleted by its name; its rules are not sent.
+        if not isinstance(pol, dict) or pol.get('state') == 'absent':
             continue
         pname = pol.get('name', '<unnamed>')
         for rule in pol.get('rules') or []:

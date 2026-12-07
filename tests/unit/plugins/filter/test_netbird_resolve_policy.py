@@ -398,6 +398,16 @@ class TestResourceNameMap:
         assert netbird_resource_ids(API_NETWORKS, declared=config, created=False) == {'bench': ['res-0003']}
         assert netbird_resource_ids(API_NETWORKS, declared=config)['intranet'] == ['intranet']
 
+    def test_strict_apply_removes_networks_the_config_does_not_declare(self):
+        # office is declared, lab and empty are not: strict mode deletes them.
+        config = [{'name': 'office'}]
+        ids = netbird_resource_ids(API_NETWORKS, declared=config, strict=True)
+        assert sorted(ids) == ['intranet', 'office-lan']
+        assert 'bench' in netbird_resource_ids(API_NETWORKS, declared=config)
+        policy = resource_policy(name='bench', type='host')
+        assert netbird_missing_refs(
+            [policy], 'policy', group_ids=GROUP_IDS, resource_ids=ids)[0]['name'] == 'bench'
+
     def test_declared_name_is_matched_the_way_the_network_module_matches_it(self):
         config = [{'name': 'office', 'resources': [{'name': ' intranet ', 'address': '10.0.0.5/32'}]}]
         assert netbird_resource_ids(API_NETWORKS, declared=config)['intranet'] == ['res-0001']
@@ -494,3 +504,12 @@ class TestPolicyBeingRemoved:
     def test_a_present_policy_is_still_checked(self):
         policy = dict(resource_policy(name='gone', type='host'), state='present')
         assert len(netbird_missing_refs([policy], 'policy', group_ids=GROUP_IDS, resource_ids={})) == 1
+
+
+class TestValuesOfAPolicyBeingRemoved:
+
+    def test_rule_values_of_an_absent_policy_are_not_checked(self):
+        policy = {'name': 'old', 'state': 'absent',
+                  'rules': [{'name': 'r', 'ports': [0], 'port_ranges': [{'start': 9, 'end': 1}]}]}
+        assert netbird_value_problems([policy]) == []
+        assert len(netbird_value_problems([dict(policy, state='present')])) == 2
