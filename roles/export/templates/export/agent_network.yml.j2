@@ -1,6 +1,6 @@
 ---
-{# Every string goes through this, so that any text the server returns is read back as it was. #}
-{% macro quoted(value) %}{{ value | string | to_yaml(default_style='"', width=1000000) | trim }}{% endmacro %}
+{# Every string goes through this, so that any text the server returns is read back as it was. A null stays a null. #}
+{% macro quoted(value) %}{{ 'null' if value is none else value | string | to_yaml(default_style='"', width=1000000) | trim }}{% endmacro %}
 # NetBird Agent Network Configuration
 # Exported from {{ netbird_api_url }} on {{ ansible_date_time.date }}
 #
@@ -40,8 +40,8 @@ netbird_an_settings: {}
 netbird_an_providers:
 {% for p in an_providers_data.data | default([]) | sort(attribute='name') %}
   - name: {{ quoted(p.name) }}
-    catalog_provider_id: {{ p.provider_id | to_json }}
-    upstream_url: {{ p.upstream_url | to_json }}
+    catalog_provider_id: {{ quoted(p.provider_id) }}
+    upstream_url: {{ quoted(p.upstream_url) }}
     api_key: ""  # SEALED — set before applying
 {% if p.enabled is defined %}
     enabled: {{ p.enabled | lower }}
@@ -55,7 +55,7 @@ netbird_an_providers:
 {% if p.extra_values is defined and p.extra_values is mapping and p.extra_values | length > 0 %}
     extra_values:
 {% for key, value in p.extra_values | dictsort %}
-      {{ key | to_json }}: {{ value | to_json }}
+      {{ quoted(key) }}: {{ quoted(value) if value is string else value | to_json }}
 {% endfor %}
 {% endif %}
 {% if p.identity_header_user_id is defined and p.identity_header_user_id %}

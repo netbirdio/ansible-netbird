@@ -115,14 +115,14 @@ def networks(text):
 def routes(text):
     exported = render('routes.yml.j2', {
         'routes_data': {'data': [{
-            'network_id': text, 'description': text, 'network': '10.1.0.0/16', 'peer': 'p-1',
+            'network_id': text, 'description': text, 'domains': [text], 'peer': 'p-1',
             'peer_groups': ['g-1'], 'groups': ['g-1'], 'access_control_groups': ['g-1'],
         }]},
         'group_id_map': {'g-1': text},
         'peer_id_map': {'p-1': text},
     })
     route = exported['netbird_routes'][0]
-    return ([route['network_id'], route['description'], route['peer']] + route['peer_groups']
+    return ([route['network_id'], route['description'], route['peer']] + route['domains'] + route['peer_groups']
             + route['groups'] + route['access_control_groups'])
 
 
@@ -149,18 +149,18 @@ def policies(text):
             policy('b', sources=[], source_resource={'id': 'p-1', 'type': 'peer'},
                    destinations=[], destination_resource={'id': 'p-1', 'type': 'peer'}),
             policy(text, sources=['g-1'], destinations=['g-1'], protocol='netbird-ssh',
-                   authorized_groups={'g-1': ['root']}),
+                   authorized_groups={'g-1': [text]}),
         ]},
         'group_id_map': {'g-1': text},
         'posture_check_id_map': {'pc-1': text},
         'peer_id_map': {'p-1': text},
     })
-    by_name = dict((p['name'], p) for p in exported['netbird_policies'])
+    by_name = {policy['name']: policy for policy in exported['netbird_policies']}
     groups_rule = by_name['a']['rules'][0]
     peers_rule = by_name['b']['rules'][0]
-    ssh_rule = by_name[text]['rules'][0] if text in by_name else {}
-    return ([text if text in by_name else None, by_name['a']['description']]
-            + list(ssh_rule.get('authorized_groups', {None: []}))
+    # Looked up by the name it was given: a name read back differently is a KeyError.
+    ssh_rule = by_name[text]['rules'][0]
+    return ([by_name['a']['description']] + list(ssh_rule['authorized_groups']) + ssh_rule['authorized_groups'][text]
             + by_name['a']['source_posture_checks']
             + [groups_rule['name'], groups_rule['description']]
             + groups_rule['sources'] + groups_rule['destinations']
@@ -221,14 +221,17 @@ def services(text):
     exported = render('services.yml.j2', {
         'services_data': {'data': [{
             'domain': 'app.example.com', 'name': text, 'access_groups': [{'id': 'g-1'}, 'g-1'],
-            'targets': [{'host': '10.0.0.5', 'port': 80, 'target_id': 'p-1', 'path': text}],
+            'targets': [{'host': text, 'port': 80, 'target_id': text, 'path': text}],
             'auth': {'bearer_auth': {'enabled': True, 'distribution_groups': ['g-1']}},
         }]},
-        'service_domains_data': {'data': []},
+        'service_domains_data': {'data': [
+            {'type': 'custom', 'domain': 'example.com', 'target_cluster': text}]},
         'group_id_map': {'g-1': text},
     })
     service = exported['netbird_services'][0]
-    return ([service['name'], service['targets'][0]['path']] + service['access_groups']
+    target = service['targets'][0]
+    return ([service['name'], target['host'], target['target_id'], target['path'],
+             exported['netbird_service_domains'][0]['target_cluster']] + service['access_groups']
             + service['auth']['bearer_auth']['distribution_groups'])
 
 
@@ -236,9 +239,13 @@ def agent_network(text):
     exported = render('agent_network.yml.j2', {
         'an_settings_data': {'data': {}},
         'an_providers_data': {'data': [{
-            'id': 'p-1', 'name': text, 'provider_id': 'openai',
-            'upstream_url': 'https://api.openai.com', 'enabled': True, 'models': []}]},
-        'an_guardrails_data': {'data': [{'id': 'gr-1', 'name': text, 'description': text}]},
+            'id': 'p-1', 'name': text, 'provider_id': text, 'upstream_url': text, 'enabled': True,
+            'extra_values': {text: text}, 'identity_header_user_id': text,
+            'identity_header_groups': text,
+            'models': [{'id': text, 'input_per_1k': 1, 'output_per_1k': 2}]}]},
+        'an_guardrails_data': {'data': [{
+            'id': 'gr-1', 'name': text, 'description': text,
+            'checks': {'model_allowlist': {'enabled': True, 'models': [text]}}}]},
         'an_policies_data': {'data': [{'id': 'pol-1', 'name': text, 'description': text,
                                        'source_groups': ['g-1']}]},
         'an_budget_rules_data': {'data': [{'id': 'br-1', 'name': text, 'target_groups': ['g-1']}]},
@@ -246,11 +253,16 @@ def agent_network(text):
         'an_provider_id_map': {},
         'an_guardrail_id_map': {},
     })
+    provider = exported['netbird_an_providers'][0]
     guardrail = exported['netbird_an_guardrails'][0]
     policy = exported['netbird_an_policies'][0]
     rule = exported['netbird_an_budget_rules'][0]
-    return ([exported['netbird_an_providers'][0]['name'], guardrail['name'],
-             guardrail['description'], policy['name'], policy['description']]
+    return ([provider['name'], provider['catalog_provider_id'], provider['upstream_url'],
+             provider['identity_header_user_id'], provider['identity_header_groups'],
+             provider['models'][0]['id']]
+            + list(provider['extra_values']) + list(provider['extra_values'].values())
+            + guardrail['checks']['model_allowlist']['models']
+            + [guardrail['name'], guardrail['description'], policy['name'], policy['description']]
             + policy['source_groups'] + [rule['name']] + rule['target_groups'])
 
 
@@ -264,3 +276,29 @@ def test_text_is_read_back_as_it_was(export, text):
     read_back = export(text)
     assert read_back
     assert read_back == [text] * len(read_back)
+
+
+def test_a_null_is_written_as_a_null():
+    exported = render('agent_network.yml.j2', {
+        'an_settings_data': {'data': {}},
+        'an_providers_data': {'data': [{
+            'id': 'p-1', 'name': 'openai', 'provider_id': 'openai', 'upstream_url': None}]},
+        'an_guardrails_data': {'data': []},
+        'an_policies_data': {'data': []},
+        'an_budget_rules_data': {'data': []},
+        'group_id_map': {},
+    })
+    assert exported['netbird_an_providers'][0]['upstream_url'] is None
+
+
+def test_a_group_with_no_known_name_stops_the_agent_network_export():
+    with pytest.raises(Exception, match='unresolved group ID g-gone'):
+        render('agent_network.yml.j2', {
+            'an_settings_data': {'data': {}},
+            'an_providers_data': {'data': []},
+            'an_guardrails_data': {'data': []},
+            'an_policies_data': {'data': []},
+            'an_budget_rules_data': {'data': [{'id': 'br-1', 'name': 'cap',
+                                               'target_groups': ['g-gone']}]},
+            'group_id_map': {},
+        })
