@@ -1,0 +1,9 @@
+bugfixes:
+  - netbird_account - a task that states ``pq_mlkem_mode`` off is accepted on a server older than
+    NetBird 0.85.0 as a no-op instead of failing. A 0.85.0 server reports off by default, so an export
+    taken from one could not be applied to an older server. permissive and strict still require
+    0.85.0 or later (https://github.com/netbirdio/ansible-netbird/issues/136).
+  - configure role - the pre-flight refuses a config that states ``pq_mlkem_mode`` permissive or strict
+    when the server does not report the setting, in preview and in apply, before anything is changed.
+    The refusal used to surface only at "Apply settings", after posture checks and groups had already
+    been written, and never in a preview (https://github.com/netbirdio/ansible-netbird/issues/136).

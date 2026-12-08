@@ -225,6 +225,29 @@ class TestPqMlkemMode:
         assert settings is not None, "expected an update to be sent"
         assert 'pq_mlkem_mode' not in settings
 
+    # A server older than 0.85.0 reports no pq_mlkem_mode at all. A 0.85.0
+    # server reports 'off' by default, so every export taken from one holds
+    # pq_mlkem_mode: "off" -- applying that export to an older server must
+    # neither fail nor report a change ('off' asks for no minimum mode,
+    # which is exactly what such a server already enforces).
+    OLD_SERVER = {'id': 'acc-4', 'settings': {'peer_login_expiration': 86400}}
+
+    def test_off_on_a_server_without_the_setting_is_a_no_op(self, monkeypatch):
+        assert run_module(monkeypatch, {'pq_mlkem_mode': 'off'}, existing=self.OLD_SERVER) is None
+
+    def test_off_on_a_server_without_the_setting_is_dropped_from_other_changes(self, monkeypatch):
+        """The field must not ride along on an update sent for another
+        setting either: the old server ignores it, so the task would report
+        a change that never happens."""
+        settings = run_module(monkeypatch, {'pq_mlkem_mode': 'off', 'peer_login_expiration': 3600},
+                              existing=self.OLD_SERVER)
+        assert settings == {'peer_login_expiration': 3600}
+
+    @pytest.mark.parametrize('mode', ['permissive', 'strict'])
+    def test_permissive_and_strict_still_fail_on_a_server_without_the_setting(self, monkeypatch, mode):
+        assert run_module(monkeypatch, {'pq_mlkem_mode': mode}, existing=self.OLD_SERVER,
+                          fails_with='pq_mlkem_mode requires NetBird 0.85.0') is None
+
 
 class TestNoSpuriousUpdate:
     """Requesting values identical to the current state must not update."""
