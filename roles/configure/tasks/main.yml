@@ -359,7 +359,14 @@
     # =====================================================================
     - name: "Pre-flight: read the pq_mlkem_mode the config states"
       ansible.builtin.set_fact:
-        _pf_pq_mode: "{{ (netbird_settings | default({})).pq_mlkem_mode | default('off', true) | string | lower }}"
+        # Trim before the empty-value fallback, as the apply task's omit rule does: a whitespace-only
+        # value states nothing (default('off', true) alone passes it through as a real value, and the
+        # capability assert then fails on an old server that never sees the setting). Boolean false
+        # (a bare YAML off) is a real value and survives the trim as the string "false".
+        _pf_pq_mode: >-
+          {{ ((netbird_settings | default({})).pq_mlkem_mode | default('off', true) | string | trim | lower)
+             if (netbird_settings | default({}, true)).pq_mlkem_mode | default('off', true) | string | trim | length > 0
+             else 'off' }}
 
     - name: "Pre-flight: fetch current account settings"
       community.ansible_netbird.netbird_info:
