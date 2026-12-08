@@ -161,6 +161,13 @@
 # =========================================================================
 - name: Configure NetBird resources
   block:
+    # A fact outlives the role, so a run after an apply in the same play would
+    # still see the earlier run's true and report a pre-flight failure as a
+    # partial apply.
+    - name: "Pre-flight: nothing has been changed yet"
+      ansible.builtin.set_fact:
+        _nb_mutations_started: false
+
     # =====================================================================
     # PHASE 0a: Pre-flight VALUE validation (pure config, no API calls)
     #
@@ -347,31 +354,35 @@
     # only surfaces at "Apply settings" -- after posture checks and groups
     # have already been written in a commit run, and never at all in a
     # preview. Refuse the config up front, in preview and in apply, before
-    # anything changes.
+    # anything changes. A bare YAML off is loaded as false, and an empty
+    # value states nothing: both are let through like "off".
     # =====================================================================
+    - name: "Pre-flight: read the pq_mlkem_mode the config states"
+      ansible.builtin.set_fact:
+        _pf_pq_mode: "{{ (netbird_settings | default({})).pq_mlkem_mode | default('off', true) | string | lower }}"
+
     - name: "Pre-flight: fetch current account settings"
       community.ansible_netbird.netbird_info:
         resource: accounts
       register: _pf_account_settings
-      when: (netbird_settings | default({})).pq_mlkem_mode is defined
+      when: _pf_pq_mode not in ['off', 'false']
 
     - name: "Pre-flight: refuse pq_mlkem_mode the server cannot enforce (no changes applied)"
       ansible.builtin.assert:
         that:
-          - (netbird_settings | default({})).pq_mlkem_mode == 'off'
-            or (_pf_account_settings.data[0].settings | default({})).pq_mlkem_mode is defined
+          - (_pf_account_settings.data[0].settings | default({})).pq_mlkem_mode is defined
         quiet: true
         fail_msg: |
           Pre-flight validation failed — NO changes were applied.
 
           The config sets settings pq_mlkem_mode to
-          {{ (netbird_settings | default({})).pq_mlkem_mode }}, but this NetBird
+          {{ _pf_pq_mode }}, but this NetBird
           server does not report the setting (older than 0.85.0). 'permissive'
           and 'strict' need NetBird 0.85.0 or later. Remove the option or
           upgrade the server; 'off' is accepted because a server without the
           setting already enforces no minimum mode.
         success_msg: "Pre-flight validation passed — the server enforces the requested pq_mlkem_mode."
-      when: (netbird_settings | default({})).pq_mlkem_mode is defined
+      when: _pf_pq_mode not in ['off', 'false']
 
     # =====================================================================
     # PHASE 0c: Strict-mode blast-radius guard (runs before ANY mutation)

@@ -7,3 +7,5 @@ bugfixes:
     when the server does not report the setting, in preview and in apply, before anything is changed.
     The refusal used to surface only at "Apply settings", after posture checks and groups had already
     been written, and never in a preview (https://github.com/netbirdio/ansible-netbird/issues/136).
+  - configure role - a pre-flight failure is no longer reported as a failure "after partial apply" when
+    the role had applied a config earlier in the same play.
