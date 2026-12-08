@@ -7,5 +7,9 @@ bugfixes:
     when the server does not report the setting, in preview and in apply, before anything is changed.
     The refusal used to surface only at "Apply settings", after posture checks and groups had already
     been written, and never in a preview (https://github.com/netbirdio/ansible-netbird/issues/136).
+  - configure role - an empty ``pq_mlkem_mode`` (null or an empty string) is omitted at "Apply settings"
+    like the pre-flight reads it, instead of being passed to netbird_account where Ansible rejects it
+    against the module's choices after groups and posture checks may already have been written. A bare
+    YAML off (boolean false) is still passed through (https://github.com/netbirdio/ansible-netbird/issues/136).
   - configure role - a pre-flight failure is no longer reported as a failure "after partial apply" when
     the role had applied a config earlier in the same play.

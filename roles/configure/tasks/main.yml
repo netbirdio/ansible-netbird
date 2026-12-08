@@ -516,7 +516,11 @@
         network_range_v6: "{{ netbird_settings.network_range_v6 | default(omit) }}"
         ipv6_enabled_groups: "{{ netbird_settings.ipv6_enabled_groups | community.ansible_netbird.netbird_resolve_names(group_ids, 'group', 'settings ipv6_enabled_groups') if netbird_settings.ipv6_enabled_groups is defined else omit }}"
         lazy_connection_enabled: "{{ netbird_settings.lazy_connection_enabled | default(omit) }}"
-        pq_mlkem_mode: "{{ netbird_settings.pq_mlkem_mode | default(omit) }}"
+        # An empty pq_mlkem_mode (null or "") states nothing: omit it here as the
+        # pre-flight does, or Ansible rejects the explicit value against the module's
+        # choices after groups and posture checks may already be written. Boolean
+        # false (a bare YAML off) is a real value and passes through.
+        pq_mlkem_mode: "{{ netbird_settings.pq_mlkem_mode if (netbird_settings.pq_mlkem_mode is defined and netbird_settings.pq_mlkem_mode is not none and (netbird_settings.pq_mlkem_mode | string | trim | length) > 0) else omit }}"
         auto_update_always: "{{ netbird_settings.auto_update_always | default(omit) }}"
         auto_update_version: "{{ netbird_settings.auto_update_version | default(omit) }}"
         peer_expose_enabled: "{{ netbird_settings.peer_expose_enabled | default(omit) }}"
