@@ -146,7 +146,8 @@ options:
       - A peer runs the stricter of this mode and its local setting, so V(off) never turns ML-KEM off on a peer.
       - V(strict) blocks traffic to a peer until the ML-KEM key is established. Embedded proxy peers run at most V(permissive).
       - If not given, the account's current mode is kept.
-      - Requires NetBird 0.85.0 or later. The module fails if the server does not report the setting.
+      - Requires NetBird 0.85.0 or later. The module fails if the server does not report the setting, except for V(off).
+      - V(off) is accepted on a server without the setting as a no-op, because such a server already enforces no minimum mode.
     type: str
     choices: ['off', 'permissive', 'strict']
     version_added: "1.6.0"
@@ -433,8 +434,17 @@ def run_module():
 
             # A server without the setting accepts the update and ignores the
             # field, so the task would report a change that never happens.
+            # 'off' is exempt: it asks for no minimum mode, which is exactly
+            # what a server that does not report the setting already enforces
+            # -- and a 0.85.0 server reports 'off' by default, so every export
+            # taken from one holds it. Drop it instead of failing, and keep it
+            # out of the update payload. 'permissive' and 'strict' still need
+            # a server that enforces the mode.
             if 'pq_mlkem_mode' in desired_settings and 'pq_mlkem_mode' not in current_settings:
-                module.fail_json(msg="pq_mlkem_mode requires NetBird 0.85.0 or later: the server does not report this setting")
+                if desired_settings['pq_mlkem_mode'] == 'off':
+                    desired_settings.pop('pq_mlkem_mode')
+                else:
+                    module.fail_json(msg="pq_mlkem_mode requires NetBird 0.85.0 or later: the server does not report this setting")
 
             if settings_need_update(current_settings, desired_settings):
                 if not module.check_mode:
