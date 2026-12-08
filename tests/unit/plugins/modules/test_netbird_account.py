@@ -69,11 +69,12 @@ class DummyModule:
         pass
 
 
-def run_module(monkeypatch, params, existing=None):
+def run_module(monkeypatch, params, existing=None, fails_with=None):
     """Drive netbird_account.main() with AnsibleModule and NetBirdAPI patched.
 
     Returns the recorded update_account ``settings`` dict, or None if no
-    update was made.
+    update was made. The module must succeed, or with ``fails_with`` fail
+    with a message that contains it.
     """
     existing = EXISTING_ACCOUNT if existing is None else existing
     full = {
@@ -131,6 +132,12 @@ def run_module(monkeypatch, params, existing=None):
 
     with pytest.raises(SystemExit):
         netbird_account.main()
+
+    if fails_with is None:
+        assert module.fail_kwargs is None
+    else:
+        assert module.fail_kwargs is not None, "expected the module to fail"
+        assert fails_with in module.fail_kwargs['msg']
 
     return recorded.get('settings')
 
@@ -208,8 +215,10 @@ class TestPqMlkemMode:
         settings = run_module(monkeypatch, {'peer_login_expiration': 3600}, existing=self.EXISTING)
         assert settings == {'peer_login_expiration': 3600, 'pq_mlkem_mode': 'permissive'}
 
-    def test_server_without_the_setting_gets_no_update(self, monkeypatch):
-        assert run_module(monkeypatch, {'pq_mlkem_mode': 'strict', 'peer_login_expiration': 3600}) is None
+    def test_server_without_the_setting_fails_and_gets_no_update(self, monkeypatch):
+        settings = run_module(monkeypatch, {'pq_mlkem_mode': 'strict', 'peer_login_expiration': 3600},
+                              fails_with='pq_mlkem_mode requires NetBird 0.85.0')
+        assert settings is None
 
     def test_omitted_mode_is_not_sent_to_a_server_without_it(self, monkeypatch):
         settings = run_module(monkeypatch, {'peer_login_expiration': 3600})
