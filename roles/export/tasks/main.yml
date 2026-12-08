@@ -261,77 +261,48 @@
     # =====================================================================
     # Write clean config files (ready to use with configure role)
     # =====================================================================
-    - name: Export clean settings
-      ansible.builtin.template:
-        src: export/settings.yml.j2
-        dest: "{{ export_dir }}/settings.yml"
-        mode: "0644"
+    - name: Write the config files
+      vars:
+        _export_config_files:
+          - settings.yml
+          - access_control/groups.yml
+          - access_control/posture_checks.yml
+          - access_control/policies.yml
+          - setup_keys.yml
+          - dns/nameservers.yml
+          - dns/zones.yml
+          - dns/settings.yml
+          - networks.yml
+          - services.yml
+          - agent_network.yml
+          - routes.yml
+      block:
+        # The configure role loads these files as variables, and Ansible
+        # evaluates a variable that holds "{{", "{%" or "{#" as a template. A
+        # name such as "{{ 7 * 7 }}" would be applied as "49", and a lookup in
+        # a name would run on the machine doing the apply. So no file is
+        # written while any of them would hold such text.
+        - name: Refuse text that would be evaluated as a template
+          ansible.builtin.assert:
+            that: _export_template_lines | length == 0
+            fail_msg: >-
+              Export stopped, no config file was written. {{ item }} would hold text with
+              "{{ '{' ~ '{' }}", "{{ '{' ~ '%' }}" or "{{ '{' ~ '#' }}", which Ansible evaluates as a template
+              when the configure role loads the file. Rename or edit these in NetBird, then
+              export again: {{ _export_template_lines | map('trim') | join(' | ') }}
+            quiet: true
+          vars:
+            _export_template_lines: >-
+              {{ lookup('ansible.builtin.template', 'export/' ~ item ~ '.j2')
+                 | regex_findall('(?m)^.*[{][{%#].*$') }}
+          loop: "{{ _export_config_files }}"
 
-    - name: Export clean groups
-      ansible.builtin.template:
-        src: export/access_control/groups.yml.j2
-        dest: "{{ export_dir }}/access_control/groups.yml"
-        mode: "0644"
-
-    - name: Export clean posture checks
-      ansible.builtin.template:
-        src: export/access_control/posture_checks.yml.j2
-        dest: "{{ export_dir }}/access_control/posture_checks.yml"
-        mode: "0644"
-
-    - name: Export clean policies
-      ansible.builtin.template:
-        src: export/access_control/policies.yml.j2
-        dest: "{{ export_dir }}/access_control/policies.yml"
-        mode: "0644"
-
-    - name: Export clean setup keys
-      ansible.builtin.template:
-        src: export/setup_keys.yml.j2
-        dest: "{{ export_dir }}/setup_keys.yml"
-        mode: "0644"
-
-    - name: Export clean DNS nameservers
-      ansible.builtin.template:
-        src: export/dns/nameservers.yml.j2
-        dest: "{{ export_dir }}/dns/nameservers.yml"
-        mode: "0644"
-
-    - name: Export clean DNS zones
-      ansible.builtin.template:
-        src: export/dns/zones.yml.j2
-        dest: "{{ export_dir }}/dns/zones.yml"
-        mode: "0644"
-
-    - name: Export clean DNS settings
-      ansible.builtin.template:
-        src: export/dns/settings.yml.j2
-        dest: "{{ export_dir }}/dns/settings.yml"
-        mode: "0644"
-
-    - name: Export clean networks
-      ansible.builtin.template:
-        src: export/networks.yml.j2
-        dest: "{{ export_dir }}/networks.yml"
-        mode: "0644"
-
-    - name: Export clean services
-      ansible.builtin.template:
-        src: export/services.yml.j2
-        dest: "{{ export_dir }}/services.yml"
-        mode: "0644"
-
-    - name: Export clean agent network config
-      ansible.builtin.template:
-        src: export/agent_network.yml.j2
-        dest: "{{ export_dir }}/agent_network.yml"
-        mode: "0644"
-
-    - name: Export clean routes (deprecated API)
-      ansible.builtin.template:
-        src: export/routes.yml.j2
-        dest: "{{ export_dir }}/routes.yml"
-        mode: "0644"
+        - name: Export clean config files
+          ansible.builtin.template:
+            src: "export/{{ item }}.j2"
+            dest: "{{ export_dir }}/{{ item }}"
+            mode: "0644"
+          loop: "{{ _export_config_files }}"
 
     # =====================================================================
     # Write raw API data (for debugging/reference)

@@ -1,0 +1,6 @@
+security_fixes:
+  - export role - the export now stops, before writing any config file, when a name or other exported text holds
+    ``{{``, ``{%`` or ``{#``. The configure role loads the exported files as variables and Ansible evaluates such
+    text as a template, so a name written as an expression was applied as its result, and a lookup in a name would
+    have run on the machine doing the apply. The message lists the text to rename in NetBird
+    (https://github.com/netbirdio/ansible-netbird/issues/134).
