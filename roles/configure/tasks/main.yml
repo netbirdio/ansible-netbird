@@ -368,6 +368,21 @@
              if (netbird_settings | default({}, true)).pq_mlkem_mode | default('off', true) | string | trim | length > 0
              else 'off' }}
 
+    # A value that is not a mode would pass the capability check on a server
+    # that reports the setting and be refused by netbird_account at "Apply
+    # settings", after posture checks and groups are written. Refuse it here.
+    - name: "Pre-flight: fail fast on a pq_mlkem_mode that is not a mode (no changes applied)"
+      ansible.builtin.assert:
+        that:
+          - _pf_pq_mode in ['off', 'permissive', 'strict']
+        quiet: true
+        fail_msg: |
+          Pre-flight validation failed — NO changes were applied.
+
+          The config sets settings pq_mlkem_mode to {{ _pf_pq_mode }}.
+          It must be one of: off, permissive, strict.
+        success_msg: "Pre-flight validation passed — pq_mlkem_mode is a mode or not stated."
+
     - name: "Pre-flight: fetch current account settings"
       community.ansible_netbird.netbird_info:
         resource: accounts
@@ -770,12 +785,6 @@
       community.ansible_netbird.netbird_info:
         resource: policies
       register: api_policies
-      when: not commit | bool or strict | bool
-
-    - name: Fetch current account settings
-      community.ansible_netbird.netbird_info:
-        resource: accounts
-      register: api_accounts
       when: not commit | bool or strict | bool
 
     - name: Generate diff report

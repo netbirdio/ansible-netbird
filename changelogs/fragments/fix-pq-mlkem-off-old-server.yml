@@ -16,3 +16,6 @@ bugfixes:
     (https://github.com/netbirdio/ansible-netbird/issues/136).
   - configure role - a pre-flight failure is no longer reported as a failure "after partial apply" when
     the role had applied a config earlier in the same play.
+  - configure role - a ``pq_mlkem_mode`` that is not off, permissive or strict is refused in pre-flight, in
+    preview and in apply, before anything is changed; it used to be refused at "Apply settings"
+    (https://github.com/netbirdio/ansible-netbird/issues/136).
