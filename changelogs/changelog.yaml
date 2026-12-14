@@ -504,3 +504,346 @@ releases:
     - release-summary.yml
     - service-target-access-action.yml
     release_date: '2026-11-18'
+  1.6.0:
+    changes:
+      bugfixes:
+      - All modules - a TLS connection that breaks while the answer is awaited is
+        reported as a lost connection after the request was sent, where it was reported
+        as a certificate problem.
+      - All modules - a timeout, a dropped connection, a TLS failure or a compressed
+        answer that is cut short while the answer of the API is read is now reported
+        as a failed task with a connection error that says, for a request that changes
+        something, that it may have been applied. It used to end the module with a
+        Python traceback or with advice about certificates, which also lost the result
+        of anything the task had already changed.
+      - All modules - an API error whose body cannot be read is reported with its
+        HTTP status, where the module ended with a Python traceback.
+      - configure role - a ``pq_mlkem_mode`` that is not off, permissive or strict
+        is refused in pre-flight, in preview and in apply, before anything is changed;
+        it used to be refused at "Apply settings". A number, a list or a mapping is
+        refused as well, so a ``0`` is not applied as off (https://github.com/netbirdio/ansible-netbird/issues/136).
+      - configure role - a policy whose config leaves ``description`` out keeps its
+        description, as networks, posture checks and nameserver groups already did
+        in the role. A description written as null is treated as left out on every
+        ansible-core version. The preview no longer reports a left-out description
+        or ``search_domains_enabled`` as a change (https://github.com/netbirdio/ansible-netbird/issues/111).
+      - configure role - a pre-flight failure is no longer reported as a failure "after
+        partial apply" when the role had applied a config earlier in the same play.
+      - "configure role - an empty ``pq_mlkem_mode`` (null, an empty or a whitespace-only
+        string) is omitted at \"Apply settings\" like the pre-flight reads it, instead
+        of being passed to netbird_account where Ansible rejects it against the module's
+        choices after groups and posture checks may already have been written. A stated
+        value is passed as the same canonical mode the pre-flight read \u2014 trimmed
+        and lowercased, with a bare YAML off (boolean false) as the off it means \u2014
+        so ' STRICT ' no longer passes the pre-flight only to be rejected at \"Apply
+        settings\" (https://github.com/netbirdio/ansible-netbird/issues/136)."
+      - configure role - the pre-flight check failed with a ``TypeError`` when a policy
+        rule's ``ports`` was a single number, and read a comma-separated string one
+        character at a time. ``ports`` is now read the way ``netbird_policy`` reads
+        it, so ``443``, ``"443"`` and ``"443,80"`` pass, and an invalid port is reported
+        by rule name (https://github.com/netbirdio/ansible-netbird/issues/112).
+      - configure role - the pre-flight refuses a config that states ``pq_mlkem_mode``
+        permissive or strict when the server does not report the setting, in preview
+        and in apply, before anything is changed. The refusal used to surface only
+        at "Apply settings", after posture checks and groups had already been written,
+        and never in a preview (https://github.com/netbirdio/ansible-netbird/issues/136).
+      - configure role - the preview no longer reports a change for a service target
+        whose config leaves ``direct_upstream`` out, matching what an apply now does.
+      - export role - a DNS route is exported with its ``domains`` only, without the
+        placeholder ``network`` the API reports for it (https://github.com/netbirdio/ansible-netbird/issues/117).
+      - export role - a name, a description or other text that holds a double quote,
+        a backslash or a line break is now written so that it is read back as it was.
+        Before, the exported file could not be loaded, or the text changed. Group,
+        posture check and peer names in lists are now quoted too, so a name such as
+        ``yes`` or ``123`` stays text, and a character outside the Basic Multilingual
+        Plane, such as an emoji, is kept in agent network names (https://github.com/netbirdio/ansible-netbird/issues/129).
+      - netbird_account - a task that states ``pq_mlkem_mode`` off is accepted on
+        a server older than NetBird 0.85.0 as a no-op instead of failing. A 0.85.0
+        server reports off by default, so an export taken from one could not be applied
+        to an older server. permissive and strict still require 0.85.0 or later (https://github.com/netbirdio/ansible-netbird/issues/136).
+      - netbird_api - import ``urllib`` names from the Python standard library instead
+        of ``ansible.module_utils.six``, which ansible-core deprecates and removes
+        in 2.24. Every module loads this client, so all of them would have failed
+        to import there (https://github.com/netbirdio/ansible-netbird/issues/73).
+      - netbird_dns - ``ns_type`` now accepts only ``udp``, the one value the API
+        supports, so another value fails before any request instead of with a 422.
+      - netbird_dns - a nameserver's documented defaults for ``ns_type`` (``udp``)
+        and ``port`` (``53``) are now applied. A nameserver given with only ``ip``
+        was sent without them and the API rejected it (https://github.com/netbirdio/ansible-netbird/issues/74).
+      - netbird_dns - nameservers that share an ``ip`` and differ by ``port`` are
+        no longer reported as changed when a task lists them in a different order
+        from the API. They were compared after sorting on ``ip`` alone, so the task
+        sent an update although nothing differed (https://github.com/netbirdio/ansible-netbird/issues/81).
+      - netbird_dns - updating a nameserver group reset ``description``, ``groups``,
+        ``domains``, ``enabled``, ``primary`` and ``search_domains_enabled`` to the
+        module defaults when the task left them out, which enabled a disabled group
+        or was rejected by the API. The options no longer have argument defaults,
+        so an option the task does not state keeps its current value, and ``nameservers``
+        may be left out of an update. The defaults applied when creating a nameserver
+        group are unchanged (https://github.com/netbirdio/ansible-netbird/issues/111).
+      - netbird_dns_zone - updating a zone reset ``enabled``, ``enable_search_domain``
+        and ``distribution_groups`` to the module defaults when the task left them
+        out. They now keep the zone's current values. The defaults applied when creating
+        a zone are unchanged (https://github.com/netbirdio/ansible-netbird/issues/111).
+      - netbird_idp - ``adfs`` is an accepted ``type`` (https://github.com/netbirdio/ansible-netbird/issues/101).
+      - netbird_idp - a task that states a different ``type`` for an existing identity
+        provider fails with a message that says the type cannot be changed, where
+        it used to fail with an internal error from the API (https://github.com/netbirdio/ansible-netbird/issues/101).
+      - netbird_idp - an update sent only the options the task stated, which the API
+        rejects because it requires ``name``, ``type`` and ``client_id`` on every
+        update. An update now sends the current identity provider with the stated
+        options laid over it. ``client_secret`` is sent only when stated, and the
+        stored secret is kept otherwise (https://github.com/netbirdio/ansible-netbird/issues/101).
+      - netbird_info - ``resource=cities`` lists the cities of the country given in
+        ``country_code``. The option was documented but nothing read it (https://github.com/netbirdio/ansible-netbird/issues/118).
+      - netbird_invite - ``role`` now accepts ``network_admin``, ``auditor`` and ``billing_admin``
+        in addition to ``admin`` and ``user``.
+      - netbird_invite - creating an invite without ``name`` now fails in the module
+        with a clear message, before the create request is sent. The API requires
+        a name for an invite.
+      - netbird_invite - when an invite for the email already exists and its ``name``,
+        ``role`` or ``auto_groups`` differ from the values the task states, the module
+        now warns and names the fields, instead of reporting the invite as unchanged
+        without comment (https://github.com/netbirdio/ansible-netbird/issues/108).
+      - netbird_network - a router declared with ``enabled=false`` is now disabled
+        by the run that creates it. The API creates every router enabled, so the router
+        stayed enabled until the task ran a second time (https://github.com/netbirdio/ansible-netbird/issues/116).
+      - netbird_network, netbird_posture_check - updating one without ``description``
+        cleared its description. The option no longer has an argument default, so
+        an unstated description keeps its current value. A posture check update that
+        does not state ``checks`` sends the current checks, where it used to send
+        none (https://github.com/netbirdio/ansible-netbird/issues/111).
+      - netbird_peer - ``approval_required=true`` for an approved peer now fails in
+        the module. The API accepts the request and leaves the peer approved, so the
+        task reported a change on every run (https://github.com/netbirdio/ansible-netbird/issues/119).
+      - netbird_peer - an update sent only the options the task stated, and the API
+        reset the others, clearing the peer name and turning off ``ssh_enabled``,
+        ``login_expiration_enabled`` and ``inactivity_expiration_enabled``. Options
+        a task does not state now keep their current value (https://github.com/netbirdio/ansible-netbird/issues/85).
+      - netbird_policy - spaces around the ports in a comma-separated ``ports`` string
+        are removed (https://github.com/netbirdio/ansible-netbird/issues/112).
+      - netbird_policy - updating a policy no longer clears ``authorized_groups``
+        on its ``netbird-ssh`` rules. A rule that does not state it keeps the value
+        of the existing rule with the same name (https://github.com/netbirdio/ansible-netbird/issues/87).
+      - netbird_policy - updating a policy without ``description`` or ``enabled``
+        cleared the description and enabled a disabled policy. Both now keep the policy's
+        current value. An update that does not state ``rules`` or ``source_posture_checks``
+        sends the current ones, where the API used to reject it for having no rules
+        (https://github.com/netbirdio/ansible-netbird/issues/111).
+      - netbird_route - a route can now be created with ``domains`` and no ``network``.
+        A task that gives both fails in the module instead of at the API, and a new
+        route with neither names both options (https://github.com/netbirdio/ansible-netbird/issues/117).
+      - netbird_route - updating a route reset ``description``, ``metric``, ``masquerade``,
+        ``enabled`` and ``keep_route`` to the module defaults, and an update that
+        stated no ``groups``, ``network`` or peer, such as disabling a route by ``route_id``,
+        failed. The options no longer have argument defaults, so an option the task
+        does not state keeps the route's current value on update, and the full current
+        route is sent because the API replaces it on PUT. The defaults applied when
+        creating a route are unchanged, and creating a route without ``groups`` now
+        fails with a clear message (https://github.com/netbirdio/ansible-netbird/issues/89).
+      - netbird_route - updating a route reset its ``skip_auto_apply`` to ``false``,
+        because the module never sent the field and the API stores ``false`` when
+        an update leaves it out. An update that does not state ``skip_auto_apply``
+        now keeps the route's current value (https://github.com/netbirdio/ansible-netbird/issues/88).
+      - netbird_service - a target that leaves ``direct_upstream`` out is no longer
+        sent with ``true``. The proxy then dialed the target's address itself instead
+        of through its tunnel, so a peer or resource target answered ``504`` on a
+        private-mode proxy cluster, and the create failed on any other cluster. A
+        new target is now created with the API's default, off, and an existing target
+        (same ``target_id``, ``port`` and ``path``, and same ``host`` for a subnet
+        target) keeps the value it has. A new ``cluster`` target still gets ``true``,
+        which the API requires. A task that relied on the old default to create a
+        directly dialed target must now state ``direct_upstream=true``, and a target
+        created with the old default keeps ``true`` until a task states ``direct_upstream=false``
+        (https://github.com/netbirdio/ansible-netbird/issues/114).
+      - netbird_service - an update no longer clears settings the module has no option
+        for. The service's ``access_restrictions``, its ``auth.header_auths`` (the
+        server keeps the stored value of each enabled one) and the ``request_timeout``,
+        ``session_idle_timeout`` and ``custom_headers`` options of a target that matches
+        a current one are now carried over from the current service (https://github.com/netbirdio/ansible-netbird/issues/86).
+      - netbird_token - ``state=absent`` with ``token_id`` reports no change for a
+        token that is already gone, in a real run and in check mode, instead of failing
+        (https://github.com/netbirdio/ansible-netbird/issues/121).
+      - netbird_token - creating a token without ``expires_in`` sent a request the
+        API rejects. The module now fails with a message that names the option and
+        the 1 to 365 day range, and a value outside the range fails before the token
+        is created. The documentation no longer promises a default expiration (https://github.com/netbirdio/ansible-netbird/issues/99).
+      - netbird_user - ``role`` now accepts ``billing_admin`` where the NetBird API
+        supports it (https://github.com/netbirdio/ansible-netbird/issues/100).
+      - netbird_user - an update that did not state ``role`` set the user's role to
+        ``user``, and one that did not state ``is_blocked`` unblocked a blocked user.
+        Both are now kept from the current user when left out, and a new user is still
+        created with the ``user`` role when ``role`` is not given (https://github.com/netbirdio/ansible-netbird/issues/84).
+      - netbird_user - the task fails when the API answers an update without the requested
+        ``is_blocked`` value, instead of reporting a change on every run. NetBird
+        Cloud does not block service users (https://github.com/netbirdio/ansible-netbird/issues/120).
+      - preview - a nameserver group's nameservers are compared by ``ip``, ``ns_type``
+        and ``port``, as ``netbird_dns`` compares them. Only ``ip`` was compared,
+        so a port change previewed as no change and was then applied (https://github.com/netbirdio/ansible-netbird/issues/80).
+      - preview - a network's resources and a nameserver group's ``search_domains_enabled``
+        are compared (https://github.com/netbirdio/ansible-netbird/issues/103).
+      - preview - a network's routers are no longer reported as removed when the config
+        leaves ``routers`` out. An apply only syncs routers when the config states
+        them (https://github.com/netbirdio/ansible-netbird/issues/109).
+      - preview - a policy is compared on its posture checks and on every rule field
+        ``netbird_policy`` compares (protocol, ports, port ranges, action, direction,
+        enabled, sources, destinations, resources and ``authorized_groups``). It was
+        compared on its description, enabled flag and number of rules only, so a changed
+        rule previewed as no change and was then applied (https://github.com/netbirdio/ansible-netbird/issues/102).
+      - preview - groups, posture checks, setup keys, DNS zones and their records,
+        and service domains are compared on the fields an apply acts on. They were
+        only checked for existence, so a changed item previewed as no change (https://github.com/netbirdio/ansible-netbird/issues/103).
+      minor_changes:
+      - configure role - a network declared more than once in ``netbird_networks``
+        fails the pre-flight check. Its entries were applied one after the other,
+        so the result could not be checked before the apply (https://github.com/netbirdio/ansible-netbird/issues/127).
+      - configure role - a network resource name declared more than once in the config's
+        networks fails the pre-flight check. The server refuses a second resource
+        with the same name, which stopped the apply partway (https://github.com/netbirdio/ansible-netbird/issues/127).
+      - configure role - a policy rule's ``source_resource`` / ``destination_resource``
+        may name a network resource (``name`` with ``type`` ``host``, ``subnet`` or
+        ``domain``). The name is resolved to the resource ID after the networks are
+        applied, so a rule can point at a resource the same run creates. A name that
+        no resource has, that more than one has, or whose resource the same run removes
+        fails the pre-flight check, and the preview compares the resolved ID (https://github.com/netbirdio/ansible-netbird/issues/127).
+      - configure role - an agent-network provider entry may set ``update_api_key``,
+        which is passed to ``netbird_an_provider``. With ``on_create`` an apply that
+        carries the key no longer updates the provider on every run (https://github.com/netbirdio/ansible-netbird/issues/105).
+      - configure role - the keys of a policy rule's ``authorized_groups`` may be
+        group names. They are resolved to IDs, a name that does not exist fails the
+        pre-flight check, and the preview compares the resolved map (https://github.com/netbirdio/ansible-netbird/issues/104).
+      - configure role - the rules of a policy whose ``state`` is ``absent`` are no
+        longer resolved or checked, references and values alike. A policy could not
+        be removed while one of its rules still referred to something that no longer
+        existed (https://github.com/netbirdio/ansible-netbird/issues/127).
+      - configure role, export role - account settings now include ``pq_mlkem_mode``.
+      - export role - a ``netbird-ssh`` policy rule's ``authorized_groups`` is exported,
+        keyed by group name like the rule's sources and destinations (https://github.com/netbirdio/ansible-netbird/issues/104).
+      - export role - a policy rule's ``source_resource`` / ``destination_resource``
+        that is a network resource is exported by name, like a peer. A resource with
+        no name, or that shares its name with another, is still exported by ID (https://github.com/netbirdio/ansible-netbird/issues/127).
+      - export role - an agent-network provider's ``extra_values`` are exported (https://github.com/netbirdio/ansible-netbird/issues/105).
+      - netbird_account - new ``pq_mlkem_mode`` option to set the minimum ML-KEM post-quantum
+        mode of the account's peers. It requires NetBird 0.85.0 or later, and the
+        module fails if the server does not report the setting.
+      - netbird_an_model_info - new module that lists the models a provider credential
+        can reach, with the default prices NetBird knows for them (``/api/agent-network/catalog/providers/models``).
+      - netbird_an_provider - new ``update_api_key`` option. With ``on_create`` the
+        ``api_key`` is sent only when the provider is created, so a task or config
+        that carries the key stays idempotent on rerun; the default ``always`` keeps
+        the current behaviour (https://github.com/netbirdio/ansible-netbird/issues/76).
+      - netbird_an_settings - ``state=absent`` removes the agent-network settings,
+        which releases the account's endpoint. NetBird refuses while a provider exists
+        or a proxy is serving the endpoint, and the task then fails with its reason.
+      - netbird_event_stream - new module to create, update and delete event-streaming
+        integrations (Cloud and Enterprise). An integration is addressed by ``integration_id``
+        or by ``platform``, and secret config values go in the ``no_log`` option ``secret_config``
+        (https://github.com/netbirdio/ansible-netbird/issues/77).
+      - netbird_idp - new ``update_client_secret`` option. With ``always`` the ``client_secret``
+        is sent on every run, so the stored secret can be replaced; the default ``on_change``
+        keeps the current behaviour of sending it only together with another change
+        (https://github.com/netbirdio/ansible-netbird/issues/101).
+      - netbird_idp_sync - new module that creates, updates and removes the SCIM and
+        Okta SCIM integrations that sync users and groups into NetBird (``/api/integrations/scim-idp``,
+        ``/api/integrations/okta-scim-idp``), and replaces a SCIM token.
+      - netbird_info - new resource ``an_agent_config`` returns the agent-network
+        endpoint and the providers and models the policies of the API token's user
+        allow (``/api/agent-network/agent-config``).
+      - netbird_info - new resources ``notification_channels`` and ``notification_event_types``.
+      - netbird_notification_channel - new module that creates, updates and removes
+        the email and webhook channels NetBird sends activity notifications to (``/api/integrations/notifications/channels``).
+      - netbird_policy - add the ``authorized_groups`` rule option, which sets the
+        local users each user group may log in as on a ``netbird-ssh`` rule (https://github.com/netbirdio/ansible-netbird/issues/87).
+      - netbird_proxy_token - new module that creates and revokes the access tokens
+        a self-hosted reverse proxy uses to register (``/api/reverse-proxies/proxy-tokens``).
+        The secret is returned only by the task that creates the token (https://github.com/netbirdio/ansible-netbird/issues/106).
+      - netbird_route - add the ``skip_auto_apply`` option, which sets whether clients
+        apply an exit node route automatically.
+      - netbird_user - ``state=absent`` with ``is_service_user=true`` now removes
+        a service user by ``name`` when no ``user_id`` is given. It fails when more
+        than one service user has the name and reports no change when none does (https://github.com/netbirdio/ansible-netbird/issues/75).
+      - netbird_user - ``state`` now defaults to ``present``, so a task that gives
+        neither ``state`` nor ``action`` no longer fails (https://github.com/netbirdio/ansible-netbird/issues/75).
+      release_summary: 'Feature and fix release. New modules: ``netbird_event_stream``,
+        ``netbird_idp_sync``, ``netbird_notification_channel``, ``netbird_proxy_token``
+        and ``netbird_an_model_info``. ``netbird_account`` gains ``pq_mlkem_mode``
+        (NetBird 0.85.0 or later), and a policy rule in the configure and export roles
+        can refer to a network resource by name. Two security fixes in the roles:
+        the reads of a network''s routers and resources no longer follow a redirect
+        with the API token, and an export stops when exported text would be evaluated
+        as a template on apply.
+
+
+        Upgrading - an update now keeps the options a task does not state, where several
+        modules used to reset them to the module defaults (``netbird_peer``, ``netbird_user``,
+        ``netbird_route``, ``netbird_dns``, ``netbird_dns_zone``, ``netbird_policy``,
+        ``netbird_network``, ``netbird_posture_check``). A task
+        that relied on a left-out option being reset must now state it. ``netbird_service``
+        no longer sends ``direct_upstream=true`` for a target that leaves it out,
+        so a task that relied on that default to create a directly dialed target must
+        state ``direct_upstream=true``. ``netbird_peer`` with ``approval_required=true`` for an approved peer, and ``netbird_user`` with an ``is_blocked`` value the API does not apply, now fail where they reported a change on every run. The preview now compares the fields an apply acts
+        on, so a preview of an existing config may report changes it used to miss.
+
+        '
+      security_fixes:
+      - configure role, export role - the reads of a network's routers and resources
+        no longer follow a redirect. They send the API token, and a redirect answer
+        from the API URL would have sent it on to the redirect's target. A ``netbird_api_url``
+        written with a trailing slash still works (https://github.com/netbirdio/ansible-netbird/issues/130).
+      - export role - the export now stops, before writing any config file, when a
+        name or other exported text holds ``{{``, ``{%`` or ``{#``. The configure
+        role loads the exported files as variables and Ansible evaluates such text
+        as a template, so a name written as an expression was applied as its result,
+        and a lookup in a name would have run on the machine doing the apply. The
+        message lists the text to rename in NetBird (https://github.com/netbirdio/ansible-netbird/issues/134).
+    fragments:
+    - account-pq-mlkem-mode.yml
+    - an-provider-update-api-key.yml
+    - an-settings-removal-agent-config-models.yml
+    - event-stream-module.yml
+    - export-refuse-template-text.yml
+    - export-string-values.yml
+    - fix-connection-lost-while-reading.yml
+    - fix-dns-nameserver-defaults.yml
+    - fix-dns-nameserver-order.yml
+    - fix-info-cities-unstored-updates.yml
+    - fix-invite-name-roles.yml
+    - fix-peer-partial-update.yml
+    - fix-policy-authorized-groups.yml
+    - fix-pq-mlkem-off-old-server.yml
+    - fix-preflight-token-idp.yml
+    - fix-preview-dns-nameserver-compare.yml
+    - fix-preview-field-compare.yml
+    - fix-route-skip-auto-apply.yml
+    - fix-route-update-defaults.yml
+    - fix-service-direct-upstream-default.yml
+    - fix-service-preserve-fields.yml
+    - fix-six-imports.yml
+    - fix-unstated-options.yml
+    - fix-user-role.yml
+    - idp-sync-module.yml
+    - notification-channel-module.yml
+    - policy-resource-by-name.yml
+    - proxy-token-module.yml
+    - release-1.6.0.yml
+    - role-reads-no-redirect.yml
+    - roles-authorized-groups-an-provider.yml
+    - router-enabled-dns-route.yml
+    - user-state-default.yml
+    modules:
+    - description: List the models an agent\-network provider credential can reach
+      name: netbird_an_model_info
+      namespace: ''
+    - description: Manage NetBird event\-streaming integrations
+      name: netbird_event_stream
+      namespace: ''
+    - description: Manage NetBird IdP sync integrations
+      name: netbird_idp_sync
+      namespace: ''
+    - description: Manage NetBird notification channels
+      name: netbird_notification_channel
+      namespace: ''
+    - description: Manage NetBird self\-hosted proxy access tokens
+      name: netbird_proxy_token
+      namespace: ''
+    release_date: '2026-12-14'
