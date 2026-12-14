@@ -39,13 +39,17 @@ TASKS = os.path.join(
     'roles', 'configure', 'tasks', 'main.yml')
 
 
-def pre_flight_task():
-    """The pre-flight set_fact that reads pq_mlkem_mode, wherever the file nests it."""
+READ_TASK = 'Pre-flight: read the pq_mlkem_mode the config states'
+CHECK_TASK = 'Pre-flight: fail fast on a pq_mlkem_mode that is not a mode (no changes applied)'
+
+
+def pre_flight_task(name=READ_TASK):
+    """A pre-flight task by name, wherever the file nests it."""
     def find(items):
         for item in items:
             if not isinstance(item, dict):
                 continue
-            if item.get('name') == 'Pre-flight: read the pq_mlkem_mode the config states':
+            if item.get('name') == name:
                 return item
             for key in ('block', 'rescue', 'always'):
                 if key in item:
@@ -86,3 +90,29 @@ def test_boolean_values_keep_their_original_reading():
     # the trim must not change that.
     assert rendered_mode({'pq_mlkem_mode': False}) == 'off'
     assert rendered_mode({'pq_mlkem_mode': True}) == 'true'
+
+
+def accepted(settings):
+    """Whether the pre-flight check lets the config through: every condition of its assert holds."""
+    task = pre_flight_task(CHECK_TASK)
+    variables = {'netbird_settings': settings, '_pf_pq_mode': rendered_mode(settings)}
+    templar = Templar(loader=DataLoader(), variables=variables)
+    return all(
+        templar.template(trust_as_template('{{ (%s) | bool }}' % condition))
+        for condition in task['ansible.builtin.assert']['that'])
+
+
+@pytest.mark.parametrize('value', [0, 0.0, 1, 2, True, [], {}, ['strict'], {'mode': 'strict'}, 'hybrid', '0'])
+def test_a_value_that_is_not_a_mode_is_refused(value):
+    # A falsy number, list or mapping is read as 'off' by the task above; applied, it would
+    # lower an account that is set to strict.
+    assert not accepted({'pq_mlkem_mode': value})
+
+
+@pytest.mark.parametrize('value', [None, '', '   ', False, 'off', 'permissive', 'strict', ' STRICT '])
+def test_a_mode_a_bare_off_or_no_value_is_let_through(value):
+    assert accepted({'pq_mlkem_mode': value})
+
+
+def test_no_settings_at_all_are_let_through():
+    assert accepted({})

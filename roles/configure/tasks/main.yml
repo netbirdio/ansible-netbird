@@ -371,15 +371,25 @@
     # A value that is not a mode would pass the capability check on a server
     # that reports the setting and be refused by netbird_account at "Apply
     # settings", after posture checks and groups are written. Refuse it here.
+    #
+    # The value as written is checked too: the reading above takes "off" for
+    # every falsy value, so a 0, an empty list or an empty mapping would be
+    # applied as off and lower an account that is set to strict. Only text, a
+    # bare YAML off (false) and no value at all are let through.
     - name: "Pre-flight: fail fast on a pq_mlkem_mode that is not a mode (no changes applied)"
       ansible.builtin.assert:
         that:
+          # Read in place: handed on through a variable, a number becomes text.
+          - >-
+            ((netbird_settings | default({}, true)).pq_mlkem_mode | default(none)) is none
+            or ((netbird_settings | default({}, true)).pq_mlkem_mode | default(none)) is string
+            or ((netbird_settings | default({}, true)).pq_mlkem_mode | default(none)) is sameas false
           - _pf_pq_mode in ['off', 'permissive', 'strict']
         quiet: true
         fail_msg: |
           Pre-flight validation failed — NO changes were applied.
 
-          The config sets settings pq_mlkem_mode to {{ _pf_pq_mode }}.
+          The config sets settings pq_mlkem_mode to {{ (netbird_settings | default({}, true)).pq_mlkem_mode | default('') | string }}.
           It must be one of: off, permissive, strict.
         success_msg: "Pre-flight validation passed — pq_mlkem_mode is a mode or not stated."
 
