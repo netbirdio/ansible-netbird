@@ -1187,6 +1187,15 @@ This collection implements the [NetBird REST API](https://docs.netbird.io/api). 
 - [Identity Providers](https://docs.netbird.io/api/resources/identity-providers)
 - [Events](https://docs.netbird.io/api/resources/events)
 
+## Optional controller toolkit
+
+The [NetBird CLI toolkit](tools/nb-toolkit/README.md) is a source-only beta
+for Linux controllers. It provides DNS and policy diagnostics, local YAML
+editing, change previews and reviewed deployments using the collection.
+It is installed separately and excluded from the collection archive.
+Try the [offline examples](tools/nb-toolkit/docs/commands.md#try-the-synthetic-snapshot)
+before connecting to a controller.
+
 ## Contributing
 
 Contributions are welcome! Please feel free to submit a Pull Request. This

@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "finished_at": "2000-01-01T00:00:00Z",
+  "complete": true,
+  "errors": [],
+  "data": {
+    "groups": [{"id": "group-a", "name": "Readers"}, {"id": "group-b", "name": "Services"}],
+    "peers": [
+      {"id": "client", "name": "client", "ip": "192.0.2.1", "groups": ["group-a"], "connected": true},
+      {"id": "server", "name": "server", "ip": "192.0.2.2", "groups": ["group-b"], "connected": true}
+    ],
+    "dns_zones": [{
+      "domain": "example.test", "enabled": true, "distribution_groups": ["group-a"],
+      "records": [{"name": "app", "type": "A", "content": "192.0.2.2", "ttl": 60}]
+    }],
+    "policies": [{
+      "name": "Web", "enabled": true,
+      "rules": [{"name": "HTTPS", "enabled": true, "action": "accept", "protocol": "tcp",
+                 "sources": ["group-a"], "destinations": ["group-b"], "ports": ["443"]}]
+    }]
+  }
+}
