@@ -146,7 +146,7 @@ password alongside the encrypted file. Put global flags before the command.
     nb-toolkit --non-interactive --vault-password-file /run/secrets/nb-vault-password groups
 
 Unattended reads bypass the interactive cache. Missing credentials or invalid
-files fail closed. Non-interactive mode refuses interactive login, apply, set-peer and restore --write. Local edit and recovery commands can
+files fail closed. Non-interactive mode refuses interactive login, apply, peer changes and restore --write. Local edit and recovery commands can
 still change YAML. Never put a token or password on the command line.
 
 For collection calls the toolkit encrypts temporary extra variables with a
@@ -324,9 +324,18 @@ with `--access`, grant details. Partial snapshots exit with status 2.
     nb-toolkit audit
     nb-toolkit dump
 
-The legacy set-peer action directly changes a live peer outside the YAML
-workflow. It prompts for approval and rereads the peer to verify the result. It has no YAML backup. Keep it separate
-from deployment automation.
+Use filters before `set` and settings after it. Inspect by address or ID.
+Changes require one ID and interactive approval.
+
+    nb_peers -a 192.0.2.10
+    nb_peers --group Servers
+    nb_peers --id=PEER_ID
+    nb_peers --id=PEER_ID set --address=192.0.2.20 --rename=worker-01
+    nb_peers --id=PEER_ID set --group Servers --login-expiration=false
+
+The last command adds the peer to Servers, keeps its other memberships and
+disables login expiration. These are separate live writes without YAML
+rollback. See [peer changes and recovery](docs/commands.md#set-peer).
 
 Run offline tests from the checkout in the Ansible environment
 

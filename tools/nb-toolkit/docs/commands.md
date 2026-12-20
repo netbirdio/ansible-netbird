@@ -20,7 +20,7 @@ lines mean optional arguments. A vertical bar separates alternatives.
 | [Review changes](#plan) | `plan` | Reads managed state, can use or update the local cache |
 | [Deploy changes](#apply) | `apply` | **Can change live NetBird** after approval |
 | [Inspect or recover versions](#history-restore-and-recover) | `history`, `restore`, `recover` | Local only, restore with `--write` and recovery can replace files |
-| [Change a peer directly](#set-peer) | `set-peer` | **Can change a live peer** outside YAML management |
+| [Change a peer directly](#set-peer) | `nb_peers --id=ID set` | **Can change a live peer** outside YAML management |
 | [Automate checks](#automation-and-exit-status) | Global options and JSON output | Includes exit codes and limits |
 
 For hands-on examples, try the [offline DNS snapshot](#try-the-synthetic-snapshot)
@@ -127,8 +127,8 @@ print tables and have no command-specific flags beyond help.
 | Command | How to read it |
 |---|---|
 | `nb_groups` | Group names and IDs, peer and resource counts, and peer members. Membership alone does not establish a grant. |
-| `nb_peers` | IPv4 address, name, connected state, peer ID and groups. Copy the ID for `peer`. |
-| `nb-toolkit peer ID` | One peer's API response as JSON. Supply an ID, unlike the DNS `--peer` name filter. |
+| `nb_peers` | IPv4 address, name, connected state, peer ID and groups. Use `--group NAME` to filter. |
+| `nb_peers --id=ID` or `nb_peers -a IP` | Inspect one peer as JSON by ID or unique IPv4 address. |
 | `nb_networks` | Three tables for networks, routers and resources. Match network names across tables and inspect router and resource enablement. |
 | `nb_policies` | One row per rule. ACTIVE requires both policy and rule enabled. Check ACTION, direction, protocol and ports. ANY means no listed port restriction. |
 
@@ -435,23 +435,46 @@ then plan afresh. Objects created later may require explicit removal.
 
 ## Set-peer
 
-**Direct live write outside YAML management.** Use this legacy command only
-when intentionally changing an individual peer. There is no toolkit YAML
-backup for this operation.
+**Direct live writes outside YAML management.** Inspect the peer first.
+Use `nb_peers` or the equivalent `nb-toolkit peers`.
 
-```text
-nb-toolkit set-peer ID IPV4 [NAME]
+```bash
+nb_peers -a 192.0.2.10
+nb_peers --id=PEER_ID
+nb_peers --id=PEER_ID set --address=192.0.2.20 --rename=worker-01
+nb_peers --id=PEER_ID --group Servers set --login-expiration=true
+nb_peers --id=PEER_ID set --group Servers --login-expiration=false
 ```
 
-First inspect `nb-toolkit peer ID`. Omit the name to retain the existing one.
-The command checks IPv4 syntax and conflicting IPs or names. It displays
-the proposed change, requires `APPLY`, rereads the peer before the update
-and verifies its ID, address and name afterward.
+Filters go before `set`. A change requires one `--id`. The fourth example
+requires existing membership in Servers. The fifth adds the peer to Servers
+and preserves other memberships. Group names must match exactly and uniquely.
+
+After `set`, combine any of these settings. Omitted values stay unchanged.
+
+| Option | Effect |
+| --- | --- |
+| `--address IPV4` | Change the peer IPv4 address. Choose an available address in the account network. |
+| `--rename NAME` | Change the peer name. |
+| `--login-expiration true\|false` | Enable or disable login expiration for this peer. |
+| `--group NAME` | Join one existing group. This may grant access immediately. |
+
+Review the old and new values before typing `APPLY`. The toolkit rereads
+the peer and target group and verifies writes. Avoid concurrent edits.
+Settings are saved first. The group update sends the member list and
+resources together, so concurrent group changes can still race the write.
+
+If either step fails, inspect the peer and group before retrying. To undo
+settings, use the same ID with the old values. Remove a newly added membership
+through NetBird if needed. YAML history and restore cannot undo these writes.
+Reconcile any group membership managed in YAML before the next deployment.
+
+Older scripts can still use `nb-toolkit peer ID` and `nb-toolkit set-peer ID IPV4 [NAME]`.
 
 ## Automation and exit status
 
 `--non-interactive` disables toolkit credential prompts and refuses interactive
-login, apply, set-peer and restore with `--write`. It **does not prevent local
+login, apply, peer changes and restore with `--write`. It **does not prevent local
 writes** by edit or recover. For online reads, provide a Vault and an absolute
 `--vault-password-file` path to an owner-only regular file outside Git,
 credentials, YAML and state. Use a secret provider. The file contains the

@@ -59,38 +59,122 @@ def audit(data):
             print("Review valid setup key", key["name"])
 
 
+def object_request(kind, identifier, body=None):
+    path = object_path(kind, {"id": identifier})
+    req = Request(auth.current.url + "/api/" + path,
+                  headers={"Authorization": "Token " + auth.current.token,
+                           "Content-Type": "application/json"},
+                  data=None if body is None else json.dumps(body).encode(),
+                  method="GET" if body is None else "PUT")
+    with build_opener(NoRedirect).open(req, timeout=15) as response:
+        result = json.load(response)
+        if result["id"] != identifier:
+            raise ValueError("Unexpected object ID")
+        return result
+
+
+def unique_id(kind, field, value):
+    matches = [item["id"] for item in fetch(kind) if item[field] == value]
+    if len(matches) != 1:
+        raise ValueError(f"Expected exactly one match in {kind} for {field}={value}")
+    return matches[0]
+
+
+def group_body(identifier):
+    group = object_request("groups", identifier)
+    body = {"name": group["name"]}
+    for key in ("peers", "resources"):
+        items = group.get(key) or []
+        count = group.get(key + "_count")
+        if (key not in group and count != 0) or (count is not None and count != len(items)):
+            raise ValueError("Incomplete group membership or resources")
+        if key == "peers":
+            body[key] = sorted(p["id"] if isinstance(p, dict) else p for p in items)
+        else:
+            body[key] = sorted(({"id": r["id"], "type": r["type"]} for r in items),
+                               key=lambda r: (r["id"], r["type"]))
+    return body
+
+
+def read_group(name):
+    gid = unique_id("groups", "name", name)
+    group = group_body(gid)
+    if group["name"] != name:
+        raise ValueError("Group changed")
+    return gid, group
+
+
+def check_membership(args, identifier):
+    name = getattr(args, "filter_group", None)
+    if name and identifier not in read_group(name)[1]["peers"]:
+        raise ValueError("Peer does not match group filter")
+
+
 def peer_command(args):
-    path = object_path("peers", {"id": args.id})
-    url = auth.current.url + "/api/" + path
-
-    def request(body=None):
-        req = Request(url, headers={"Authorization": "Token " + auth.current.token,
-                                    "Content-Type": "application/json"},
-                      method="GET" if body is None else "PUT",
-                      data=None if body is None else json.dumps(body).encode())
-        with build_opener(NoRedirect).open(req, timeout=15) as response:
-            result = json.load(response)
-            if result["id"] != args.id:
-                raise ValueError("Unexpected peer ID")
-            return result
-
-    current = request()
+    address = getattr(args, "a", None)
+    identifier = unique_id("peers", "ip", str(IPv4Address(address))) if address else args.id
+    check_membership(args, identifier)
+    current = object_request("peers", identifier)
+    if address and current["ip"] != address:
+        raise ValueError("Peer address changed")
     if args.command == "set-peer":
-        ip, name = str(IPv4Address(args.ip)), args.name or current["name"]
-        if any(p["id"] != args.id and (p["ip"] == ip or p["name"] == name) for p in fetch("peers")):
-            raise ValueError("Peer name or IP already in use")
-        body = {k: current[k] for k in ("ssh_enabled", "login_expiration_enabled",
-                                         "inactivity_expiration_enabled")}
-        body.update(name=name, ip=ip)
-        print("Peer", args.id, "on", auth.current.url, "->", name, ip)
-        if input("Type APPLY to change this peer: ") != "APPLY" or request() != current:
-            raise ValueError("Cancelled or peer changed")
-        request(body)
-        current = request()
-        if any(current.get(k) != v for k, v in body.items()):
-            raise ValueError("Peer update unverified")
+        current = update_peer(args, current)
     print(json.dumps(current, indent=2))
     return 0
+
+
+def update_peer(args, current):
+    body = {key: current[key] for key in ("name", "ip", "ssh_enabled",
+                                          "login_expiration_enabled", "inactivity_expiration_enabled")}
+    if args.ip is not None:
+        body["ip"] = str(IPv4Address(args.ip))
+    if args.name is not None:
+        body["name"] = args.name
+    if getattr(args, "login_expiration", None) is not None:
+        body["login_expiration_enabled"] = args.login_expiration == "true"
+    changes = [key for key in body if current[key] != body[key]]
+    unique = {"ip", "name"}.intersection(changes)
+    if unique and any(p["id"] != args.id and any(p[k] == body[k] for k in unique)
+                      for p in fetch("peers")):
+        raise ValueError("Peer name or IP already in use")
+
+    group = getattr(args, "group", None)
+    add = False
+    if group:
+        gid, before = read_group(group)
+        add = args.id not in before["peers"]
+    if not changes and not add:
+        print("No changes")
+        return current
+
+    print("Live peer", args.id, current["name"], current["ip"], "on", auth.current.url)
+    for key in changes:
+        print(key, current[key], "->", body[key])
+    if add:
+        print("Add to group", group, gid)
+        if changes:
+            print("Separate writes. Peer settings may persist if group addition fails.")
+    if input("Type APPLY to change this peer: ") != "APPLY":
+        raise ValueError("Cancelled")
+    check_membership(args, args.id)
+    if object_request("peers", args.id) != current or (group and group_body(gid) != before):
+        raise ValueError("Peer or group changed")
+    if changes:
+        object_request("peers", args.id, body)
+        current = object_request("peers", args.id)
+        if any(current.get(k) != v for k, v in body.items()):
+            raise ValueError("Peer update unverified")
+        print("Peer settings verified")
+    if add:
+        if changes and group_body(gid) != before:
+            raise ValueError("Group changed after peer update")
+        desired = dict(before, peers=sorted(before["peers"] + [args.id]))
+        object_request("groups", gid, desired)
+        if group_body(gid) != desired:
+            raise ValueError("Group update unverified")
+        print("Group addition verified")
+        current = object_request("peers", args.id)
+    return current
 
 
 def inventory(args):
@@ -116,9 +200,10 @@ def inventory(args):
         return playbook("export_netbird_config", {"export_dir": str(folder)},
                         root / (folder.name + ".log"))
     if cmd == "peers":
+        members = set(read_group(args.filter_group)[1]["peers"]) if args.filter_group else None
         table("IP_ADDRESS PEER_NAME CONNECTED PEER_ID GROUPS",
               [(p["ip"], p["name"], p["connected"], p["id"], names(p.get("groups")))
-               for p in sorted(fetch(cmd), key=lambda p: IPv4Address(p["ip"]))])
+               for p in sorted(fetch(cmd), key=lambda p: IPv4Address(p["ip"])) if members is None or p["id"] in members])
     elif cmd == "groups":
         table("GROUP_NAME GROUP_ID PEERS RESOURCES MEMBERS",
               [(g["name"], g["id"], g.get("peers_count", len(g.get("peers") or [])),

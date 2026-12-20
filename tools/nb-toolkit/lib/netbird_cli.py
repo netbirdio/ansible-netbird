@@ -31,7 +31,18 @@ def arguments(argv):
     commands.add_parser("logout", help="clear this login session's toolkit credential")
     doctor = commands.add_parser("doctor", help="check controller and local paths")
     doctor.add_argument("--online", action="store_true", help="also check API group access")
-    for name in ("peers", "groups", "networks", "policies"):
+    peers = commands.add_parser("peers", help="list, inspect or change peers", allow_abbrev=False)
+    peers.add_argument("--group", dest="filter_group", action="append", metavar="GROUP", help="filter by membership")
+    selector = peers.add_mutually_exclusive_group()
+    selector.add_argument("--id", action="append", metavar="ID", help="inspect or change one peer")
+    selector.add_argument("-a", action="append", metavar="IP", help="inspect by IPv4 address")
+    change = peers.add_subparsers(dest="action").add_parser(
+        "set", allow_abbrev=False, help="change one peer selected by --id")
+    change.add_argument("--address", dest="ip", metavar="IP", help="set IPv4 address")
+    change.add_argument("--rename", dest="name", metavar="NAME")
+    change.add_argument("--group", action="append", help="add to an existing group by exact name")
+    change.add_argument("--login-expiration", choices=["true", "false"])
+    for name in ("groups", "networks", "policies"):
         commands.add_parser(name, help="list " + name)
     add_options(commands.add_parser("dns", help="inspect DNS and access paths"))
     for name, help_text in dict(audit="review access and account settings",
@@ -63,7 +74,26 @@ def arguments(argv):
     change.add_argument("--set", help="YAML mapping of fields")
     change.add_argument("--remove", action="store_true")
     change.add_argument("--batch", type=Path)
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.command == "peers":
+        for field in ("id", "a", "filter_group", "group"):
+            values = getattr(args, field, None)
+            if values:
+                if len(values) != 1:
+                    peers.error("specify each peer filter and target group only once")
+                setattr(args, field, values[0])
+        if any(v is not None and not v.strip() for v in (args.id, args.a, args.filter_group)):
+            peers.error("empty peer filter")
+        if args.action:
+            changes = (args.ip, args.name, args.group, args.login_expiration)
+            if any(v is not None and not v.strip() for v in changes):
+                change.error("empty setting")
+            if not args.id or not any(changes):
+                change.error("set requires --id before set and at least one change after it")
+            args.command = "set-peer"
+        elif args.id or args.a:
+            args.command = "peer"
+    return args
 
 
 def operations(args):
