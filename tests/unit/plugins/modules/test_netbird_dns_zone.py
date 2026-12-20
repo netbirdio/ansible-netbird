@@ -229,5 +229,15 @@ class TestDomainFallbackLookup:
         assert 'domain' in module.fail_kwargs['msg']
 
 
+@pytest.mark.parametrize('groups, changed', [
+    (['g-servers', 'g-devs'], False),
+    (['g-devs', 'g-readers'], True),
+])
+def test_distribution_group_membership(groups, changed):
+    current = {'distribution_groups': [{'id': 'g-devs'}, {'id': 'g-servers'}]}
+    desired = {'distribution_groups': groups}
+    assert netbird_dns_zone.zone_needs_update(current, desired) is changed
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

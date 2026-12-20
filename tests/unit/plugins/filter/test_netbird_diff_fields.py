@@ -194,6 +194,18 @@ class TestDnsZone:
     def test_same_zone_is_unchanged(self):
         assert compare('dns_zone', self.desired(), self.CURRENT) == []
 
+    @pytest.mark.parametrize('groups, expected', [
+        (['servers', 'devs'], []),
+        (['devs', 'readers'], ['distribution_groups changed']),
+    ])
+    def test_distribution_group_membership(self, groups, expected):
+        current = dict(self.CURRENT, distribution_groups=[
+            {'id': 'g-devs'}, {'id': 'g-servers'},
+        ])
+        desired = self.desired(distribution_groups=groups)
+        ids = dict(GROUP_IDS, readers='g-readers')
+        assert compare('dns_zone', desired, current, group_ids=ids) == expected
+
     def test_records_left_out_are_unchanged(self):
         item = self.desired()
         del item['records']
