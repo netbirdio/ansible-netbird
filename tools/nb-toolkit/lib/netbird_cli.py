@@ -18,7 +18,7 @@ from netbird_store import Store, files, parse
 def arguments(argv):
     from netbird_dns import add_options
     parser = argparse.ArgumentParser(prog="nb-toolkit", allow_abbrev=False)
-    parser.add_argument("--version", action="version", version="nb-toolkit 0.0.3")
+    parser.add_argument("--version", action="version", version="nb-toolkit 0.0.4")
     parser.add_argument("--non-interactive", action="store_true", help="never prompt")
     parser.add_argument("--vault-password-file", type=Path, help="private file outside Git")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -290,7 +290,8 @@ def dispatch(argv):
         return login(args)
     if args.command not in ("edit", "history", "restore", "recover"):
         auth.authenticate(args.non_interactive, args.vault_password_file)
-        if args.command not in ("plan", "apply", "bulk-peers"):
+        peer_write = args.command == "set-peer" and not getattr(args, "check", False)
+        if args.command not in ("plan", "apply", "bulk-peers") and not peer_write:
             return inventory(args)
     config = config_path()
     state = Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state") / "netbird-ansible"
@@ -303,6 +304,8 @@ def dispatch(argv):
         else:
             import fcntl
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.command == "set-peer":
+            return inventory(args)
         return run(args, store)
 
 

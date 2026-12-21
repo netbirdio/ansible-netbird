@@ -1,4 +1,4 @@
-# NetBird Ansible Toolkit 0.0.3 (beta)
+# NetBird Ansible Toolkit 0.0.4 (beta)
 
 This software is 100% vibecoded
 
@@ -42,7 +42,7 @@ handoff. The toolkit is excluded from the installed collection archive.
     nb_dns --file examples/snapshot.json --trace app.example.test
 
 The installer copies only the program, license and README into
-`~/.local/share/nb-toolkit/releases/0.0.3` and links eight commands
+`~/.local/share/nb-toolkit/releases/0.0.4` and links eight commands
 in `~/.local/bin`. It refuses conflicting commands, including links to a
 development checkout. Inspect those links before moving them aside.
 Activate the same controller environment in new shells.
@@ -337,6 +337,13 @@ Use one ID for individual settings. Writes require interactive approval.
 The last command adds the peer to Servers, keeps its other memberships and
 disables login expiration. These are separate live writes without YAML
 rollback. See [peer changes and recovery](docs/commands.md#set-peer).
+
+**Use one writer for group changes.** Peer updates, bulk operations, live
+reversals and YAML deployments share a local lock in the toolkit state directory.
+Other controllers, dashboard users and automation can still edit the same group.
+NetBird accepts the full member and resource lists. A change made after the
+last read and before the update can be lost even if verification succeeds.
+Pause competing writers before approving group changes.
 
 ### Bulk peers (beta)
 

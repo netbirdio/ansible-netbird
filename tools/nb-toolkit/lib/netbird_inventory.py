@@ -80,6 +80,10 @@ def unique_id(kind, field, value):
     return matches[0]
 
 
+GROUP_WARNING = ("Group writes replace the full membership and resources. "
+                 "Pause other writers until verification finishes.")
+
+
 def group_body(identifier):
     group = object_request("groups", identifier)
     body = {"name": group["name"]}
@@ -163,6 +167,7 @@ def update_peer(args, current):
         print(key, current[key], "->", body[key])
     if add:
         print("Add to group", group, gid)
+        print(GROUP_WARNING)
         if changes:
             print("Separate writes. Peer settings may persist if group addition fails.")
     if getattr(args, "check", False):
@@ -185,7 +190,7 @@ def update_peer(args, current):
         object_request("groups", gid, desired)
         if group_body(gid) != desired:
             raise ValueError("Group update unverified")
-        print("Group addition verified")
+        print("Group matches the requested membership and resources on reread.")
         current = object_request("peers", args.id)
     return current
 

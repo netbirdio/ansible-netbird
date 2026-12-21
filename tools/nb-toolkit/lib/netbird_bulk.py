@@ -3,7 +3,8 @@ from ipaddress import IPv4Address, IPv4Network
 import json
 
 import netbird_auth as auth
-from netbird_inventory import group_body, object_request, peer_body, read_group, selected_ids
+from netbird_inventory import (GROUP_WARNING, group_body, object_request, peer_body,
+                               read_group, selected_ids)
 from netbird_live import fetch
 
 
@@ -93,6 +94,7 @@ def show(batch):
         old, new = step["before"], step["after"]
         print(step["kind"], step["id"], old["name"])
         if step["kind"] == "groups":
+            print(GROUP_WARNING)
             for pid in sorted(set(old["peers"]) ^ set(new["peers"])):
                 print("  Add" if pid in new["peers"] else "  Remove", pid)
         else:
@@ -115,27 +117,29 @@ def execute(store, batch, kind):
     verified = attempted = 0
     total = len(batch["steps"])
 
-    def record(status):
-        store.finish(folder, status, count=total, attempted=attempted, verified=verified,
+    def record(status, count):
+        store.finish(folder, status, count=total, attempted=count, verified=verified,
                      target=batch["url"])
 
     try:
         for step in batch["steps"]:
+            # Persist the possible write before the final read. On a failed
+            # precondition, interrupted history excludes this unsent request.
+            record("started", attempted + 1)
             if current(step) != step["before"]:
                 raise ValueError("Object changed before write: " + step["id"])
             attempted += 1
-            record("started")
             object_request(step["kind"], step["id"], step["after"])
             if current(step) != step["after"]:
                 raise ValueError("Write unverified: " + step["id"])
             verified += 1
-            record("started")
+            record("started", attempted)
             print("Verified", step["kind"], step["id"])
     except (Exception, KeyboardInterrupt):
-        record("interrupted")
+        record("interrupted", attempted)
         print("Stopped. Verified", verified, "of", total, "writes. Check history before retrying.")
         raise
-    record("completed")
+    record("completed", attempted)
     return 0
 
 

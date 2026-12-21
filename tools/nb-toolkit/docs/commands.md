@@ -1,6 +1,6 @@
 # NetBird Ansible Toolkit command reference
 
-**0.0.3 beta** · [Installation and upgrades](../README.md#install-on-a-linux-controller) · [Contribution guide](../CONTRIBUTING.md)
+**0.0.4 beta** · [Installation and upgrades](../README.md#install-on-a-linux-controller) · [Contribution guide](../CONTRIBUTING.md)
 
 Use this guide from the Linux account that owns the configuration. Activate
 the Ansible controller environment first. Examples use synthetic names.
@@ -122,8 +122,11 @@ the private session. Run `nb_logout` from Bash to clear a separate cached login.
 
 ## Inventory
 
-These live reads require no managed YAML directory. The plural commands
-print tables and have no command-specific flags beyond help.
+These live reads require no managed YAML directory. Groups, networks and
+policies print tables. `nb_peers` also lists a table, optionally filtered by
+`--group NAME` and `--exclude NAME`. Use `--id ID` or `-a IP` to inspect one
+peer as JSON. See [single-peer settings](#set-peer) and [bulk peers](#bulk-peers)
+for live changes.
 
 | Command | How to read it |
 |---|---|
@@ -463,9 +466,16 @@ After `set`, combine any of these settings. Omitted values stay unchanged.
 | `--group NAME` | Join one existing group. This may grant access immediately. |
 
 Review the old and new values before typing `APPLY`. The toolkit rereads
-the peer and target group and verifies writes. Avoid concurrent edits.
-Settings are saved first. The group update sends the member list and
-resources together, so concurrent group changes can still race the write.
+the peer and target group and verifies writes. Settings are saved first.
+
+**Coordinate group writes.** The same local state directory serializes
+single-peer writes, bulk writes, live reversals and toolkit deployments.
+A busy lock stops a competing command. Other state directories, dashboard
+users and independent automation bypass the lock. NetBird's
+[group update API](https://docs.netbird.io/api/resources/groups) replaces
+the full member and resource lists. An intervening change after the last
+read can be overwritten even when the final read matches the approved list.
+Pause competing writers for the duration of the operation.
 
 If either step fails, inspect the peer and group before retrying. To undo
 settings, use the same ID with the old values. Remove a newly added membership
@@ -508,7 +518,7 @@ nb_peers --group ABCD set --addresses=192.0.2.20..192.0.2.40 --login-expiration=
   preview and type `APPLY` once. The toolkit refreshes the plan, saves a private
   snapshot and rereads each object before and after its write. Peer settings
   precede the group update. Address changes can interrupt connections.
-  Avoid concurrent administration. API writes are separate and can race.
+  Follow the [group concurrency precautions](#set-peer) for updates and live reversal.
 
 ### Recover a bulk operation
 

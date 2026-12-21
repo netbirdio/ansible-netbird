@@ -211,3 +211,32 @@ class Bulk(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "plan changed"):
             self.change()
         self.assertFalse(self.writes)
+
+    def test_concurrent_group_edit_during_journal(self):
+        from netbird_store import Store
+        finish = Store.finish
+
+        def concurrent_edit(store, folder, status, **details):
+            finish(store, folder, status, **details)
+            if status == "started":
+                self.groups["Servers"]["peers"].append("external")
+
+        with patch.object(Store, "finish", concurrent_edit):
+            with self.assertRaisesRegex(ValueError, "changed before write"):
+                dispatch("peers --group Lab set --group Servers".split())
+        self.assertFalse(self.writes)
+        row, = self.history()
+        self.assertEqual((row["attempted"], row["verified"], row["status"]), (0, 0, "interrupted"))
+        self.assertIn("external", self.groups["Servers"]["peers"])
+
+    def test_bulk_and_restore_block_single_writer(self):
+        def concurrent_write(prompt):
+            with self.assertRaises(OSError):
+                dispatch("peers --id a set --group Servers".split())
+            return "RESTORE" if "RESTORE" in prompt else "APPLY"
+
+        self.prompt.side_effect = concurrent_write
+        dispatch("peers --group Lab set --group Servers".split())
+        dispatch(["restore", self.history()[0]["id"], "--live"])
+        self.assertEqual(self.writes, ["Servers", "Servers"])
+        self.assertEqual(self.groups["Servers"]["peers"], ["d"])
