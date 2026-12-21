@@ -50,6 +50,20 @@ class References(unittest.TestCase):
             exported = verify_export(key, wanted, [dict(name="Office", rules=[])])
         self.assertEqual(exported, wanted)
 
+    def test_unnamed_policy_rules(self):
+        key = "netbird_policies"
+        desired = [dict(name="Office", rules=[dict(sources=["g"]), dict(sources=["Team"])])]
+        rows = [dict(name="First", sources=["g"]), dict(sources=["g"])]
+        data = dict(groups=GROUPS, policies=[dict(name="Office", rules=rows)])
+        old = [dict(name="Office", rules=[dict(name="First"), dict(name="Second")])]
+        live = read_sections({key: desired}, lambda path: copy.deepcopy(data[path]))[key]
+        with patch("netbird_delta.api_list", side_effect=data.__getitem__):
+            exported = verify_export(key, desired, old)
+        for actual in (live, exported):
+            self.assertFalse(difference(key, desired, actual)[1])
+            actual[0]["rules"][0]["sources"] = ["Other"]
+            self.assertTrue(difference(key, desired, actual)[1])
+
     def test_dns_and_network_ids(self):
         desired = {"netbird_dns_zones": [dict(name="Zone", distribution_groups=["g"])],
                    "netbird_dns_nameserver_groups": [dict(name="Resolver", groups=["h"])],

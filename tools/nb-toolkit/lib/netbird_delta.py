@@ -12,12 +12,18 @@ def api_list(endpoint):
 
 
 def live_children(exported, rows, fields, wanted=(), section=None):
-    targets = indexed(wanted, section)
-    previous = indexed(exported, section)
+    # Rule lists are compared positionally, and a rule may omit its name.
+    # Network resources, in contrast, can arrive in any order.
+    positional = section == "rules"
+    targets = dict(enumerate(wanted)) if positional else indexed(wanted, section)
+    previous = indexed((r for r in exported if r.get("name"))) if positional else indexed(exported, section)
     result = []
-    for row in rows:
-        key = identity(row, section)
-        entry = dict(previous.get(key, {}))
+    for index, row in enumerate(rows):
+        key = index if positional else identity(row, section)
+        if positional and not row.get("name"):
+            entry = dict(exported[index]) if index < len(exported) else {}
+        else:
+            entry = dict(previous.get(row["name"] if positional else key, {}))
         for field in fields:
             if field in row:
                 value = row[field]

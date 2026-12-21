@@ -210,9 +210,9 @@ def read_sections(desired, get=fetch, all_networks=False):
             explicit_checks = wanted["source_posture_checks"]
             policy["source_posture_checks"] = references(
                 policy["source_posture_checks"], {k: v for k, v in checks.items() if k not in explicit_checks})
-        rules = {r.get("name"): r for r in wanted.get("rules", [])}
-        for rule in policy["rules"]:
-            target = rules.get(rule.get("name"), {})
+        rules = wanted.get("rules") or []
+        for index, rule in enumerate(policy["rules"]):
+            target = rules[index] if index < len(rules) else {}
             if rule.get("authorized_groups"):
                 auth_groups = rule["authorized_groups"]
                 mapped = {}
