@@ -11,7 +11,8 @@ import time
 
 from netbird_compare import difference, identity, indexed
 from netbird_delta import api_list, verify_export
-from netbird_live import ENDPOINTS, read_sections
+from netbird_live import ENDPOINTS, agent_settings, read_sections
+from netbird_edit import KINDS
 from netbird_store import atomic, digest, encode, files, parse, render, sections
 
 LIB = Path(__file__).resolve().parent
@@ -41,6 +42,20 @@ def playbook(name, options, log):
         return result.returncode
 
 
+# configure loads these locations regardless of the user's source layout.
+DESTINATIONS = dict(KINDS.values())
+DESTINATIONS.update({
+    "netbird_settings": "settings.yml",
+    "netbird_posture_checks": "access_control/posture_checks.yml",
+    SELECTION: "dns/settings.yml",
+    "netbird_setup_keys": "setup_keys.yml",
+    "netbird_services": "services.yml",
+    "netbird_service_domains": "services.yml",
+    **{"netbird_an_" + key: "agent_network.yml" for key in
+       ("settings", "providers", "guardrails", "policies", "budget_rules")},
+})
+
+
 def observe(store, desired, full):
     if not full and desired.keys() <= ENDPOINTS.keys():
         return "api", read_sections(desired)
@@ -56,6 +71,8 @@ def observe(store, desired, full):
                     raise ValueError("Duplicate exported section")
                 exported.update(doc)
         api_list.cache_clear()
+        if "netbird_an_settings" in desired:
+            exported["netbird_an_settings"] = agent_settings(desired["netbird_an_settings"], api_list)
         return "export", {k: verify_export(k, v, exported[k]) for k, v in desired.items()}
 
 
@@ -63,22 +80,25 @@ def plan(store, snapshot, full=False):
     wanted, paths = sections(snapshot)
     if not wanted:
         raise ValueError("No managed configuration")
+    unknown = wanted.keys() - DESTINATIONS.keys()
+    if unknown:
+        raise ValueError("No configure destination for " + ", ".join(sorted(unknown)))
     source, live = observe(store, wanted, full)
-    delta = {p: {} for p in snapshot}
+    delta = {p: {} for p in ("settings.yml", "networks.yml", "access_control/groups.yml", "dns/settings.yml")}
     changes = []
     for key, value in wanted.items():
         current = live[key]
         patch, labels = difference(key, value, current)
         if not labels:
             continue
-        delta[paths[key]][key] = patch
+        delta.setdefault(DESTINATIONS[key], {})[key] = patch
         if key == SELECTION:
             pairs = [(key, current, value, "update")]
         elif isinstance(value, dict):
             pairs = [(k, current.get(k), v, "update") for k, v in patch.items()]
         else:
-            existing = indexed(current)
-            pairs = [(identity(item), existing.get(identity(item)), item, label.split()[0])
+            existing = indexed(current, key)
+            pairs = [(identity(item, key), existing.get(identity(item, key)), item, label.split()[0])
                      for item, label in zip(patch, labels)]
         for name, before, after, action in pairs:
             changes.append(dict(section=key, file=paths[key], action=action, name=name,

@@ -2,7 +2,7 @@
 from urllib.parse import quote
 from functools import lru_cache
 
-from netbird_live import fetch
+from netbird_live import fetch, references
 from netbird_compare import identity, indexed, matches
 
 
@@ -20,7 +20,8 @@ def live_children(exported, rows, fields):
             if field in row:
                 value = row[field]
                 if field in ("sources", "destinations", "groups") and isinstance(value, list):
-                    value = [v["name"] if isinstance(v, dict) and "name" in v else v for v in value]
+                    names = {g["id"]: g["name"] for g in api_list("groups")}
+                    value = references(value, names)
                 entry[field] = value
         result.append(entry)
     return result

@@ -1,7 +1,7 @@
 """Compare desired resources with export data without network or file access."""
 
 # Hosts may export these memberships and inventory rows in a different order.
-UNORDERED = {"groups", "peer_groups", "sources", "destinations", "auto_groups",
+UNORDERED = {"source_posture_checks", "groups", "peer_groups", "sources", "destinations", "auto_groups",
              "ports", "routers", "resources", "records", "distribution_groups", "ipv6_enabled_groups",
              "netbird_dns_disabled_management_groups"}
 
@@ -13,6 +13,8 @@ def matches(wanted, current, field=None):
             for key, value in wanted.items() if key != "state" or value != "present"
         )
     if isinstance(wanted, list):
+        if field == "domains" and isinstance(current, list) and all(isinstance(v, str) for v in wanted + current):
+            return set(wanted) == set(current)
         if not isinstance(current, list) or len(wanted) != len(current):
             return False
         if field == "ports" and all(type(v) in (int, str) for v in wanted + current):
@@ -31,19 +33,23 @@ def matches(wanted, current, field=None):
     return type(wanted) is type(current) and wanted == current
 
 
-def identity(item):
+def identity(item, section=None):
     if not isinstance(item, dict):
         raise ValueError("expected a resource mapping")
+    if section in ("netbird_services", "netbird_service_domains"):
+        if not item.get("domain"):
+            raise ValueError(f"{section}: missing domain")
+        return item["domain"]
     for field in ("name", "domain", "network_id"):
         if item.get(field):
             return item[field]
     raise ValueError("resource has no supported name, domain or network_id")
 
 
-def indexed(items):
+def indexed(items, section=None):
     result = {}
     for item in items:
-        key = identity(item)
+        key = identity(item, section)
         if key in result:
             raise ValueError(f"ambiguous resource identity: {key}")
         result[key] = item
@@ -60,9 +66,9 @@ def difference(section, wanted, current):
         raise ValueError(f"{section}: expected a list")
     if section == "netbird_dns_disabled_management_groups":
         return wanted, [] if matches(wanted, current, section) else ["group selection"]
-    live = indexed(current)
+    live = indexed(current, section)
     changes, labels = [], []
-    for key, item in indexed(wanted).items():
+    for key, item in indexed(wanted, section).items():
         if item.get("state") == "absent":
             action = "remove" if key in live else None
         elif key not in live:

@@ -1,5 +1,8 @@
 """Read the live sections used by the non-strict planner. No write operations."""
 import json
+from collections import Counter
+from functools import lru_cache
+from urllib.error import HTTPError
 import netbird_auth as auth
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
@@ -37,6 +40,8 @@ def fetch(endpoint):
         if response.status != 200 or 'rel="next"' in response.headers.get("Link", ""):
             raise Unsupported(f"Incomplete response from {endpoint}")
         value = json.load(response)
+    if endpoint == "agent-network/settings" and value is None:
+        return None
     if endpoint in ("dns/settings", "agent-network/settings"):
         if isinstance(value, dict):
             return value
@@ -56,13 +61,56 @@ def child_path(parent, obj, child):
     return object_path(parent, obj) + "/" + child
 
 
+def agent_settings(wanted, get):
+    try:
+        settings = get("agent-network/settings")
+    except HTTPError as error:
+        if error.code != 404:
+            raise
+        error.close()
+        settings = None
+    if settings is None:
+        settings = {}
+    if not isinstance(settings, dict):
+        raise Unsupported("Invalid agent-network settings")
+    # The configure role only forwards these mutable fields, never bootstrap arguments.
+    allowed = {"enable_log_collection", "enable_prompt_collection", "redact_pii",
+               "access_log_retention_days"}
+    if not isinstance(wanted, dict) or wanted.keys() - allowed:
+        raise Unsupported("Unsupported agent-network settings for configure")
+    if "created_at" not in settings and any(settings.get(k) != v for k, v in wanted.items()):
+        raise Unsupported("Bootstrap agent-network settings separately with proxy_address or endpoint")
+    return settings
+
+
+def references(values, names):
+    result = []
+    for value in values or []:
+        if isinstance(value, dict):
+            value = value.get("name") or value["id"]
+        result.append(names.get(value, value))
+    return result
+
+
+def unique_names(rows):
+    names = {item["id"]: item["name"].strip() for item in rows if item.get("name")}
+    counts = Counter(names.values())
+    return {key: name for key, name in names.items() if name and counts[name] == 1}
+
+
 def read_sections(desired, get=fetch, all_networks=False):
     unknown = set(desired) - ENDPOINTS.keys()
     if unknown:
         raise Unsupported("Additional sections: " + ", ".join(sorted(unknown)))
     endpoints = {ENDPOINTS[key] for key in desired} | {"groups"}
+
+    def load(path):
+        if path == "agent-network/settings":
+            return agent_settings(desired["netbird_an_settings"], get)
+        return get(path)
+
     with ThreadPoolExecutor(max_workers=6) as pool:
-        tasks = {path: pool.submit(get, path) for path in sorted(endpoints)}
+        tasks = {path: pool.submit(load, path) for path in sorted(endpoints)}
         raw = {path: task.result() for path, task in tasks.items()}
         children = []
         managed = {network["name"] for network in desired.get("netbird_networks", [])}
@@ -80,13 +128,23 @@ def read_sections(desired, get=fetch, all_networks=False):
 
     groups = {g["id"]: g["name"] for g in raw["groups"]}
 
+    group_counts = Counter(groups.values())
+
     def resolve(values):
-        result = []
-        for value in values or []:
-            if isinstance(value, dict):
-                value = value.get("name") or value["id"]
-            result.append(groups.get(value, value))
-        return result
+        return references(values, groups)
+
+    @lru_cache(maxsize=None)
+    def lookup(kind):
+        if kind == "resources":
+            networks = raw["networks"] if "networks" in raw else get("networks")
+            rows = []
+            for network in networks:
+                if network["name"] in managed or all_networks:
+                    rows.extend(network["resources"])
+                else:
+                    rows.extend(get(child_path("networks", network, "resources")))
+            return unique_names(rows)
+        return unique_names(get(kind))
 
     current = {key: raw[ENDPOINTS[key]] for key in desired}
     if "accounts" in raw:
@@ -102,17 +160,59 @@ def read_sections(desired, get=fetch, all_networks=False):
         current["netbird_dns_disabled_management_groups"] = resolve(raw["dns/settings"]["disabled_management_groups"])
     for ns in raw.get("dns/nameservers", []):
         ns["groups"] = resolve(ns["groups"])
-        ns["domains"] = ns.get("domains") or []
+        ns.setdefault("domains", [])
     for zone in raw.get("dns/zones", []):
         zone["distribution_groups"] = resolve(zone["distribution_groups"])
+    policies = {item["name"]: item for item in desired.get("netbird_policies", [])}
     for policy in raw.get("policies", []):
+        wanted = policies.get(policy["name"], {})
+        if policy.get("source_posture_checks") and "source_posture_checks" in wanted:
+            checks = lookup("posture-checks")
+            explicit_checks = wanted["source_posture_checks"]
+            policy["source_posture_checks"] = references(
+                policy["source_posture_checks"], {k: v for k, v in checks.items() if k not in explicit_checks})
+        rules = {r.get("name"): r for r in wanted.get("rules", [])}
         for rule in policy["rules"]:
+            target = rules.get(rule.get("name"), {})
+            if rule.get("authorized_groups"):
+                auth_groups = rule["authorized_groups"]
+                mapped = {}
+                for gid, users in auth_groups.items():
+                    name = groups.get(gid)
+                    if group_counts[name] != 1 or name in groups or gid in (target.get("authorized_groups") or {}):
+                        name = gid
+                    mapped[name] = users or []
+                if len(mapped) != len(auth_groups):
+                    raise Unsupported("Ambiguous authorized group")
+                rule["authorized_groups"] = mapped
+            for side in ("source", "destination"):
+                key = side + "_resource"
+                ref = rule.pop(side + "Resource", rule.get(key))
+                if not ref:
+                    continue
+                ref = dict(ref)
+                desired_ref = target.get(key) or {}
+                if ref.get("id") and "name" in desired_ref and "id" not in desired_ref:
+                    kind = "peers" if ref.get("type") == "peer" else "resources"
+                    name = lookup(kind).get(ref["id"])
+                    if name:
+                        ref.pop("id")
+                        ref["name"] = name
+                    else:
+                        ref.pop("name", None)
+                rule[key] = ref
             for field in ("sources", "destinations"):
                 if field in rule:
                     rule[field] = resolve(rule[field])
     for network in raw.get("networks", []):
         if all_networks or network["name"] in managed:
+            wanted_network = next((n for n in desired.get("netbird_networks", [])
+                                   if n["name"] == network["name"]), {})
+            explicit = {r["peer"] for r in wanted_network.get("routers", []) if r.get("peer")}
             for router in network["routers"]:
+                peer = router.get("peer")
+                if peer and peer not in explicit and explicit:
+                    router["peer"] = lookup("peers").get(peer, peer)
                 router["peer_groups"] = resolve(router.get("peer_groups"))
             for resource in network["resources"]:
                 resource["groups"] = resolve(resource["groups"])

@@ -1,6 +1,7 @@
 image: python:3.12-slim
 offline:
   script:
+    - if [ ! -f bin/nb-toolkit ]; then cd tools/nb-toolkit; fi
     - pip install ansible-core
     - PYTHONPATH=lib python3 -B -m unittest discover -s tests
     - bin/nb-toolkit --version

@@ -24,9 +24,15 @@ def encode(value):
 
 def parse(text):
     if yaml is None:
+        def unique(pairs):
+            obj = dict(pairs)
+            if len(obj) != len(pairs):
+                raise ValueError("Duplicate JSON key")
+            return obj
+
         try:
-            return json.loads(text)
-        except ValueError:
+            return json.loads(text, object_pairs_hook=unique)
+        except json.JSONDecodeError:
             raise ValueError("Install PyYAML for non-JSON YAML files") from None
 
     class Loader(yaml.SafeLoader):
@@ -47,8 +53,24 @@ def render(value):
     return yaml.safe_dump(value, sort_keys=False, explicit_start=True)
 
 
+def sync_directory(directory):
+    if os.name == "posix":
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def mkdir(directory):
+    if not directory.exists():
+        mkdir(directory.parent)
+        directory.mkdir(mode=0o700, exist_ok=True)
+        sync_directory(directory.parent)
+
+
 def atomic(path, data):
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    mkdir(path.parent)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
         tmp = Path(f.name)
         try:
@@ -61,6 +83,7 @@ def atomic(path, data):
             raise
     try:
         tmp.replace(path)
+        sync_directory(path.parent)
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -123,7 +146,9 @@ class Store:
     def save(self, kind, snapshot, **metadata):
         key = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:10]
         folder = self.versions / key
-        folder.mkdir(mode=0o700, parents=True)
+        mkdir(self.versions)
+        folder.mkdir(mode=0o700)
+        sync_directory(self.versions)
         data = encode(dict(config=snapshot, root=str(self.root), **metadata))
         atomic(folder / "snapshot.json", data)
         atomic(folder / "history.json", encode(dict(id=key, kind=kind, status="started",
@@ -161,7 +186,9 @@ class Store:
             if name in snapshot:
                 atomic(path, snapshot[name].encode())
             else:
-                path.unlink(missing_ok=True)
+                if path.exists():
+                    path.unlink()
+                    sync_directory(path.parent)
 
     def recover(self):
         if self.journal.exists():
@@ -174,6 +201,7 @@ class Store:
             self.write(old, pending["changes"])
             self.finish(self.versions / pending["id"], "rolled-back")
             self.journal.unlink()
+            sync_directory(self.state)
 
     def commit(self, kind, before, after):
         sections(after)
@@ -191,6 +219,7 @@ class Store:
                 raise ValueError("Write verification failed")
             self.finish(folder, "saved")
             self.journal.unlink()
+            sync_directory(self.state)
         except BaseException:
             self.recover()
             raise

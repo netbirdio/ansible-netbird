@@ -1,6 +1,6 @@
 # NetBird Ansible Toolkit command reference
 
-**0.0.4 beta** · [Installation and upgrades](../README.md#install-on-a-linux-controller) · [Contribution guide](../CONTRIBUTING.md)
+**0.0.4.6 beta** · [Installation and upgrades](../README.md#install-on-a-linux-controller) · [Contribution guide](../CONTRIBUTING.md)
 
 Use this guide from the Linux account that owns the configuration. Activate
 the Ansible controller environment first. Examples use synthetic names.
@@ -381,6 +381,20 @@ JSON schema 1 includes `source` (api or export), `target`, `config_sha256`,
 `file`, `section`, `action`, `name`, `before` and `desired`. Redaction does
 not make this output safe to publish. The count is a change count, not the
 number of HTTP requests.
+
+### How the planner prepares an approved change
+
+The plan identifies the original YAML file. Apply writes a separate
+configuration layout under the private version directory. It groups changes
+by the paths the configure role reads, including required empty settings,
+network, access control and DNS inputs. Sections without a supported destination
+stop planning. Services use domain identity even when their display names differ.
+
+The API planner resolves peer, policy and resource references on demand.
+Resolver domain order is insignificant. Uninitialized agent-network settings
+can be read when requested values match server defaults. To change them,
+bootstrap the account separately with `proxy_address` or `endpoint` through
+the upstream settings module. The configure role does not pass these arguments.
 
 ## Apply
 
