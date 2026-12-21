@@ -1,6 +1,7 @@
 """Regression tests for API, export, dependency and recovery review cases."""
 import copy
 from io import StringIO
+from itertools import product
 import os
 import json
 from pathlib import Path
@@ -11,7 +12,7 @@ from unittest.mock import patch
 import netbird_auth as auth
 from netbird_cli import entry, safe_error
 from netbird_compare import difference
-from netbird_delta import verify_export
+from netbird_delta import live_children, verify_export
 from netbird_deploy import plan
 from netbird_live import read_sections, references, router_aliases
 from netbird_store import Store
@@ -67,6 +68,37 @@ class References(unittest.TestCase):
                         actual = verify_export(key, desired, exported)
                     self.assertEqual(bool(difference(key, desired, actual)[1]), not named)
                     self.assertEqual(exported[0]["rules"][0]["name"], "rule-1")
+
+    def test_export_collision_on_converged_policy(self):
+        key = "netbird_policies"
+        desired = [dict(name="Office", rules=[dict(name="rule-1"), dict(name="rule-3"), {}])]
+        exported = copy.deepcopy(desired)
+        exported[0]["rules"][2]["name"] = "rule-3"
+        with patch("netbird_delta.api_list", return_value=desired):
+            actual = verify_export(key, desired, exported)
+        self.assertEqual(actual, desired)
+        self.assertFalse(difference(key, desired, actual)[1])
+        self.assertEqual(exported[0]["rules"][2]["name"], "rule-3")
+
+    def test_rule_name_combinations(self):
+        # Each position has distinct export-only data. Never borrow it from a
+        # different rule that happens to share a real or generated name.
+        for names in product((None, "Allow", "rule-1", "rule-2", "rule-3"), repeat=3):
+            with self.subTest(names=names):
+                rows, exported, expected = [], [], []
+                for index, name in enumerate(names, 1):
+                    row = dict(name=name) if name else {}
+                    extra = dict(authorized_groups={"Team": [f"user{index}"]})
+                    rows.append(row)
+                    exported.append(dict(extra, name=name or f"rule-{index}"))
+                    expected.append(dict(extra, **row))
+                actual = live_children(exported, rows, ["name"], section="rules")
+                self.assertEqual(actual, expected)
+
+    def test_unique_rule_names_survive_reordering(self):
+        exported = [dict(name="First", enabled=True), dict(name="Last", enabled=False)]
+        rows = [dict(name="Last"), dict(name="First")]
+        self.assertEqual(live_children(exported, rows, ["name"], section="rules"), exported[::-1])
 
     def test_unnamed_policy_rules(self):
         key = "netbird_policies"

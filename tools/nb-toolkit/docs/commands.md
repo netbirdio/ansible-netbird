@@ -1,6 +1,6 @@
 # NetBird Ansible Toolkit command reference
 
-**0.0.5.7 beta** · [Installation and upgrades](../README.md#install-on-a-linux-controller) · [Contribution guide](../CONTRIBUTING.md)
+**0.0.5.8 beta** · [Installation and upgrades](../README.md#install-on-a-linux-controller) · [Contribution guide](../CONTRIBUTING.md)
 
 Use this guide from the Linux account that owns the configuration. Activate
 the Ansible controller environment first. Examples use synthetic names.

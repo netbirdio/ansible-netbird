@@ -1,4 +1,5 @@
 """Resolve export discrepancies against the live API."""
+from collections import Counter
 from urllib.parse import quote
 from functools import lru_cache
 
@@ -16,15 +17,24 @@ def live_children(exported, rows, fields, wanted=(), section=None):
     # Network resources, in contrast, can arrive in any order.
     positional = section == "rules"
     targets = dict(enumerate(wanted)) if positional else indexed(wanted, section)
-    previous = indexed((r for r in exported if r.get("name"))) if positional else indexed(exported, section)
+    if positional:
+        # Export invents rule-N for unnamed rules, which can collide with real names.
+        counts = Counter(rule.get("name") for rule in exported)
+        previous = {r["name"]: r for r in exported if r.get("name") and counts[r["name"]] == 1}
+    else:
+        previous = indexed(exported, section)
     result = []
     for index, row in enumerate(rows):
         key = index if positional else identity(row, section)
-        if positional and not row.get("name"):
-            entry = dict(exported[index]) if index < len(exported) else {}
-            entry.pop("name", None)
+        if not positional:
+            entry = dict(previous.get(key, {}))
+        elif row.get("name") in previous:
+            entry = dict(previous[row["name"]])
         else:
-            entry = dict(previous.get(row["name"] if positional else key, {}))
+            candidate = exported[index] if index < len(exported) else {}
+            expected = row.get("name") or f"rule-{index + 1}"
+            entry = dict(candidate) if candidate.get("name", expected) == expected else {}
+            entry.pop("name", None)
         for field in fields:
             if field in row:
                 value = row[field]
