@@ -47,6 +47,8 @@ verify a live deployment.
 
 ## Toolkit versioning
 
+Count each fix as minor unless the toolkit owner explicitly classifies it as major.
+
 A major fix increments the third component. Each minor fix increments the
 fourth component from 1 through 9. Ten minor fixes carry into the third
 component. Omit a zero fourth component. For example, the next minor fix
