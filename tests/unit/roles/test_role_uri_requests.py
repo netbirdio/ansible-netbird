@@ -88,3 +88,11 @@ def test_uri_task_drops_a_trailing_slash_from_the_api_url(args, api_url):
     variables = {'netbird_api_url': api_url, 'item': {'id': 'net-1', 'name': 'office'}}
     url = Templar(loader=DataLoader(), variables=variables).template(trust_as_template(args['url']))
     assert url.startswith('https://netbird.example.com/api/networks/net-1/')
+
+
+def test_preview_router_read_runs_in_check_mode():
+    # Ansible skips a uri task in check mode, and the preview then shows every router as new.
+    with open(os.path.join(ROLES, 'configure', 'tasks', 'main.yml'), encoding='utf-8') as f:
+        tasks = list(walk(yaml.safe_load(f)))
+    task = next(t for t in tasks if t.get('name') == 'Fetch routers for each network (preview diff)')
+    assert task.get('check_mode') is False
