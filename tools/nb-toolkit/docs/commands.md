@@ -1,6 +1,6 @@
 # NetBird Ansible Toolkit command reference
 
-**0.8.2 beta** · [Installation and upgrades](../README.md#install-on-a-linux-controller) · [Contribution guide](../CONTRIBUTING.md)
+**0.0.8.2 beta** · [Installation and upgrades](../README.md#install-on-a-linux-controller) · [Contribution guide](../CONTRIBUTING.md)
 
 Use this guide from the Linux account that owns the configuration. Activate
 the Ansible controller environment first. Examples use synthetic names.
@@ -400,7 +400,7 @@ connectivity, server validation, or concurrent changes.
   XDG_STATE_HOME for edit and restore practice. Plans use no preview cache.
   Missing endpoints or sections that require a full export stop comparison.
   For YAML managing agent network settings, capture a fresh dump with
-  version 0.8.2 or later. Older dumps lack this section. Full dumps include
+  version 0.0.8.2 or later. Older dumps lack this section. Full dumps include
   only the creation timestamp and settings used by the planner. A denied
   request or malformed response marks the dump incomplete. A 404 or null
   response follows the live planner's unconfigured state.

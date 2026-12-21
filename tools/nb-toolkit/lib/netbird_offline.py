@@ -37,7 +37,7 @@ class Snapshot:
         else:
             value = self.data.get(path.replace("/", "_").replace("-", "_"))
         if path == "agent-network/settings" and "agent_network_settings" not in self.data:
-            raise ValueError("Missing agent-network/settings. Capture a fresh dump with nb-toolkit 0.8.2 or later")
+            raise ValueError("Missing agent-network/settings. Capture a fresh dump with nb-toolkit 0.0.8.2 or later")
         if path in ("dns/settings", "agent-network/settings"):
             valid = isinstance(value, dict)
         else:
