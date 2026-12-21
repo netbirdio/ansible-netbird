@@ -704,6 +704,8 @@
         label: "{{ item.name }}"
       register: preview_network_routers
       no_log: true
+      # A read: without this, check mode skips it and every router shows as new.
+      check_mode: false
       when:
         - not commit | bool
         - api_networks.data | default([]) | length > 0

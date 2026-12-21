@@ -254,15 +254,25 @@ def _description_changed(current, desired):
     return (current.get('description') or '') != desired['description']
 
 
+def _router_label(key, peer_ids, peer_id_name, group_ids):
+    """Name a router by its key, the peer ID or the sorted peer group IDs ``netbird_network`` matches on."""
+    peer, groups = key
+    if peer or not groups:
+        return _resolve_peer_name(peer, peer_ids, peer_id_name)
+    names = dict((group_id, name) for name, group_id in group_ids.items())
+    return 'peer_groups: ' + ', '.join(names.get(g, g) for g in groups)
+
+
 def _compare_network(current, desired, peer_ids, peer_id_name, group_ids=None):
     """Compare a single network (including routers and resources) and return list of change descriptions."""
     diffs = []
+    group_ids = group_ids or {}
 
     if _description_changed(current, desired):
         diffs.append('description: "{0}" \u2192 "{1}"'.format(
             current.get('description') or '', desired.get('description') or ''))
 
-    # Routers — match by resolved peer name (handles both UUID and name in API)
+    # Routers, matched by peer ID or sorted peer group IDs as netbird_network matches them.
     current_routers = current.get('routers') or []
     desired_routers = desired.get('routers') or []
     # Routers are synced only when the config states them, so routers that
@@ -270,43 +280,45 @@ def _compare_network(current, desired, peer_ids, peer_id_name, group_ids=None):
     if desired.get('routers') is None:
         current_routers = []
 
-    cr_by_label = {}
+    # The module refuses both keys on one router, whatever their values, and changes nothing.
+    if any(isinstance(r, dict) and 'peer' in r and 'peer_groups' in r for r in desired_routers):
+        return ['routers: refused by netbird_network: parameters are mutually exclusive: peer|peer_groups']
+
+    cr_by_key = {}
     for cr in current_routers:
-        label = _resolve_peer_name(cr.get('peer'), peer_ids, peer_id_name)
-        if not label and cr.get('peer_groups'):
-            label = 'peer_groups'
-        cr_by_label[label] = cr
-
-    matched = set()
+        key = (_extract_peer_id(cr.get('peer')), tuple(sorted(_extract_ids(cr.get('peer_groups') or []))))
+        cr_by_key[key] = cr
+    # The role resolves a name before an ID, and the module keeps the last router for a key.
+    dr_by_key = {}
     for dr in desired_routers:
-        label = dr.get('peer') or ''
-        if not label and dr.get('peer_groups'):
-            label = 'peer_groups'
+        groups = (str(group_ids.get(g, g)) for g in dr.get('peer_groups') or [])
+        dr_by_key[(peer_ids.get(dr.get('peer'), dr.get('peer') or ''), tuple(sorted(groups)))] = dr
 
-        if label in cr_by_label:
-            cr = cr_by_label[label]
-            matched.add(label)
+    for key, dr in dr_by_key.items():
+        label = _router_label(key, peer_ids, peer_id_name, group_ids)
+        if key in cr_by_key:
+            cr = cr_by_key[key]
 
             cr_metric = int(cr.get('metric') or 9999)
             dr_metric = int(dr.get('metric') or 9999)
             if cr_metric != dr_metric:
                 diffs.append('router[{0}]: metric {1} \u2192 {2}'.format(label, cr_metric, dr_metric))
 
-            cr_masq = bool(cr.get('masquerade', False))
-            dr_masq = bool(dr.get('masquerade', False))
+            cr_masq = cr.get('masquerade')
+            dr_masq = _as_bool(dr.get('masquerade', True))
             if cr_masq != dr_masq:
                 diffs.append('router[{0}]: masquerade {1} \u2192 {2}'.format(label, cr_masq, dr_masq))
 
-            cr_enabled = bool(cr.get('enabled', True))
-            dr_enabled = bool(dr.get('enabled', True))
+            cr_enabled = cr.get('enabled')
+            dr_enabled = _as_bool(dr.get('enabled', True))
             if cr_enabled != dr_enabled:
                 diffs.append('router[{0}]: enabled {1} \u2192 {2}'.format(label, cr_enabled, dr_enabled))
         else:
             diffs.append('router[{0}]: + NEW'.format(label))
 
-    for label in cr_by_label:
-        if label not in matched:
-            diffs.append('router[{0}]: - REMOVED'.format(label))
+    for key in cr_by_key:
+        if key not in dr_by_key:
+            diffs.append('router[{0}]: - REMOVED'.format(_router_label(key, peer_ids, peer_id_name, group_ids)))
 
     # Resources are synced only when the config states them.
     if isinstance(desired.get('resources'), list):

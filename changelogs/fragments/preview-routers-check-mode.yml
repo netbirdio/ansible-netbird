@@ -1,0 +1,6 @@
+bugfixes:
+  - configure role - the preview now reads each network's routers in check mode. Ansible skipped the read under
+    ``--check``, so the preview showed every router as new (https://github.com/netbirdio/ansible-netbird/pull/140).
+  - configure role - the preview matches routers by peer ID or peer group IDs, reads a router without
+    ``masquerade`` as ``true``, reads quoted booleans as ``netbird_network`` does, and shows the module's refusal for
+    a router with both ``peer`` and ``peer_groups`` (https://github.com/netbirdio/ansible-netbird/pull/140).
