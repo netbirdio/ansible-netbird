@@ -104,9 +104,16 @@ def read_group(name):
     return gid, group
 
 
+def selected_ids(args):
+    members = set(read_group(args.filter_group)[1]["peers"])
+    if args.exclude:
+        members.difference_update(read_group(args.exclude)[1]["peers"])
+    return members
+
+
 def check_membership(args, identifier):
     name = getattr(args, "filter_group", None)
-    if name and identifier not in read_group(name)[1]["peers"]:
+    if name and identifier not in selected_ids(args):
         raise ValueError("Peer does not match group filter")
 
 
@@ -123,9 +130,13 @@ def peer_command(args):
     return 0
 
 
+def peer_body(current):
+    keys = ("name", "ip", "ssh_enabled", "login_expiration_enabled", "inactivity_expiration_enabled")
+    return {key: current[key] for key in keys}
+
+
 def update_peer(args, current):
-    body = {key: current[key] for key in ("name", "ip", "ssh_enabled",
-                                          "login_expiration_enabled", "inactivity_expiration_enabled")}
+    body = peer_body(current)
     if args.ip is not None:
         body["ip"] = str(IPv4Address(args.ip))
     if args.name is not None:
@@ -154,6 +165,8 @@ def update_peer(args, current):
         print("Add to group", group, gid)
         if changes:
             print("Separate writes. Peer settings may persist if group addition fails.")
+    if getattr(args, "check", False):
+        return current
     if input("Type APPLY to change this peer: ") != "APPLY":
         raise ValueError("Cancelled")
     check_membership(args, args.id)
@@ -200,7 +213,7 @@ def inventory(args):
         return playbook("export_netbird_config", {"export_dir": str(folder)},
                         root / (folder.name + ".log"))
     if cmd == "peers":
-        members = set(read_group(args.filter_group)[1]["peers"]) if args.filter_group else None
+        members = selected_ids(args) if args.filter_group else None
         table("IP_ADDRESS PEER_NAME CONNECTED PEER_ID GROUPS",
               [(p["ip"], p["name"], p["connected"], p["id"], names(p.get("groups")))
                for p in sorted(fetch(cmd), key=lambda p: IPv4Address(p["ip"])) if members is None or p["id"] in members])

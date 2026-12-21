@@ -1,6 +1,6 @@
 # NetBird Ansible Toolkit command reference
 
-**0.0.2 beta** · [Installation and upgrades](../README.md#install-on-a-linux-controller) · [Contribution guide](../CONTRIBUTING.md)
+**0.0.3 beta** · [Installation and upgrades](../README.md#install-on-a-linux-controller) · [Contribution guide](../CONTRIBUTING.md)
 
 Use this guide from the Linux account that owns the configuration. Activate
 the Ansible controller environment first. Examples use synthetic names.
@@ -19,7 +19,8 @@ lines mean optional arguments. A vertical bar separates alternatives.
 | [Edit desired state](#edit) | `edit` | Writes local YAML and creates a version on change |
 | [Review changes](#plan) | `plan` | Reads managed state, can use or update the local cache |
 | [Deploy changes](#apply) | `apply` | **Can change live NetBird** after approval |
-| [Inspect or recover versions](#history-restore-and-recover) | `history`, `restore`, `recover` | Local only, restore with `--write` and recovery can replace files |
+| [Inspect or recover versions](#history-restore-and-recover) | `history`, `restore`, `recover` | `--write` and recovery can replace files. `--live` reverses bulk API writes |
+| [Bulk peer changes](#bulk-peers) | `nb_peers --group NAME set` | Live API, use `--check` for preview |
 | [Change a peer directly](#set-peer) | `nb_peers --id=ID set` | **Can change a live peer** outside YAML management |
 | [Automate checks](#automation-and-exit-status) | Global options and JSON output | Includes exit codes and limits |
 
@@ -402,7 +403,7 @@ checks managed configuration, not traffic or DNS propagation.
 
 ```text
 nb-toolkit history [--json]
-nb-toolkit restore VERSION_ID [--write]
+nb-toolkit restore VERSION_ID [--write | --live]
 nb-toolkit recover
 ```
 
@@ -411,10 +412,11 @@ nb-toolkit recover
   exact ID from the history for this deployment. IDs sort by UTC second.
   Within one second their random suffixes do not indicate creation order.
 - `restore VERSION_ID` checks the snapshot checksum and original configuration
-  path, then prints the current-to-saved YAML diff. Treat the diff as private.
+  path, then prints the YAML diff or a proposed bulk reversal. Treat the diff as private.
 - `restore VERSION_ID --write` asks for `RESTORE`, saves the previous YAML
   on change and replaces the managed YAML set. This can **delete YAML files
   added after the snapshot**. Other files are untouched.
+- `restore VERSION_ID --live` is only for [bulk peer history](#bulk-peers).
 - `recover` rolls back interrupted local edits or restores using the pending
   journal. It writes without a confirmation prompt. If it reports intervening
   manual changes, inspect `pending.json` and preserve the files before proceeding.
@@ -428,6 +430,7 @@ then plan afresh. Objects created later may require explicit removal.
 | History status | Interpretation |
 |---|---|
 | `saved`, `rolled-back` | Local write completed or interrupted local changes reverted. |
+| `completed` | All bulk API writes were verified. |
 | `verified` | The playbook succeeded and no managed difference remained. |
 | `started`, `interrupted`, `aborted` | Inspect the version before relying on it. No verified completion. |
 | `apply-failed`, `verification-error` | The playbook reported failure or the subsequent check failed. |
@@ -471,10 +474,68 @@ Reconcile any group membership managed in YAML before the next deployment.
 
 Older scripts can still use `nb-toolkit peer ID` and `nb-toolkit set-peer ID IPV4 [NAME]`.
 
+## Bulk peers
+
+Place filters before `set` and settings after it. The following examples use
+synthetic groups and addresses. Start on a disposable account. Authentication
+and API reads are required even for `--check`.
+
+```bash
+nb_peers --group ABCD
+nb_peers --group ABCD --exclude Servers
+nb_peers --group ABCD set --addresses=192.0.2.20..40 --check
+nb_peers --group ABCD --exclude Servers set --login-expiration=false --check
+nb_peers --group ABCD set --group Readers --check
+nb_peers --group ABCD set --addresses=192.0.2.20..192.0.2.40 --login-expiration=true --check
+```
+
+- Select one existing group by exact name. Optionally exclude one group.
+  Membership in both groups excludes the peer. Empty or incomplete selections
+  stop the operation. An additional `--id` limits it to the individual workflow.
+- After `set`, `--group Readers` adds selected peers to Readers in one group
+  update. Other memberships, existing members and group resources are retained.
+  Consider the access this grants. Reconcile any managed YAML separately.
+- `--address` and `--rename` require an individual ID. Use `--addresses`
+  for group allocation. The inclusive range must fit inside the account's
+  IPv4 network, excluding network and broadcast addresses. The API must return
+  one account and, for allocation, its `settings.network_range`.
+- Peers already in range keep their addresses. All occupied IPs are skipped,
+  even for excluded or offline peers. Remaining peers, ordered by numeric
+  current IP then ID, receive the lowest free addresses first. Insufficient
+  capacity stops the whole plan before writes. This creates no persistent pool.
+  Repeating a compliant request performs no writes.
+- `--check` also works on single-peer changes. Omit it for an interactive
+  preview and type `APPLY` once. The toolkit refreshes the plan, saves a private
+  snapshot and rereads each object before and after its write. Peer settings
+  precede the group update. Address changes can interrupt connections.
+  Avoid concurrent administration. API writes are separate and can race.
+
+### Recover a bulk operation
+
+```bash
+nb-toolkit history
+nb-toolkit history --json
+nb-toolkit restore VERSION_ID
+nb-toolkit restore VERSION_ID --live
+```
+
+History records `peer-update` and `peer-restore` operations. Counts refer to
+API writes. A group update counts once. If a write fails, subsequent writes stop.
+Compare attempted and verified counts. A lost response can leave a change live.
+Inspect the affected peers before retrying or reversing the operation.
+
+Plain restore previews attempted writes in reverse order offline. Only
+`--live` connects for reversal. It checks the management URL and account ID,
+skips already restored objects and refuses conflicting settings, membership
+changes or occupied previous addresses. Review the refreshed preview and
+type `RESTORE` to proceed. Reversal creates its own version and can also stop
+partway. No automatic rollback occurs. Keep state private outside Git.
+`--write` remains exclusive to YAML. Single-ID changes have no bulk history.
+
 ## Automation and exit status
 
 `--non-interactive` disables toolkit credential prompts and refuses interactive
-login, apply, peer changes and restore with `--write`. It **does not prevent local
+login, apply, peer writes and restore with `--write` or `--live`. Peer previews with `--check` are allowed. It **does not prevent local
 writes** by edit or recover. For online reads, provide a Vault and an absolute
 `--vault-password-file` path to an owner-only regular file outside Git,
 credentials, YAML and state. Use a secret provider. The file contains the

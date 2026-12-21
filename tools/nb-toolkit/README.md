@@ -1,14 +1,14 @@
-# NetBird Ansible Toolkit 0.0.2 (beta)
+# NetBird Ansible Toolkit 0.0.3 (beta)
 
 This software is 100% vibecoded
 
 Developed with OpenAI Codex (ChatGPT). MIT licensed. This independent Linux CLI
 aims to contribute reusable improvements to [ansible-netbird](https://github.com/netbirdio/ansible-netbird).
-The upstream collection remains the NetBird configuration writer. The beta
+The upstream collection applies managed YAML. Peer commands use the live API. The beta
 has offline regression coverage. End-to-end deployment and recovery still
 need validation on a disposable instance before production use.
 
-**[Full command reference](docs/commands.md)** · [DNS options](docs/commands.md#dns) ·
+**[Full command reference](docs/commands.md)** · [Bulk peers](docs/commands.md#bulk-peers) · [DNS options](docs/commands.md#dns) ·
 [Editing and batches](docs/commands.md#edit) · [History and recovery](docs/commands.md#history-restore-and-recover) ·
 [Automation and exit codes](docs/commands.md#automation-and-exit-status)
 
@@ -42,7 +42,7 @@ handoff. The toolkit is excluded from the installed collection archive.
     nb_dns --file examples/snapshot.json --trace app.example.test
 
 The installer copies only the program, license and README into
-`~/.local/share/nb-toolkit/releases/0.0.2` and links eight commands
+`~/.local/share/nb-toolkit/releases/0.0.3` and links eight commands
 in `~/.local/bin`. It refuses conflicting commands, including links to a
 development checkout. Inspect those links before moving them aside.
 Activate the same controller environment in new shells.
@@ -146,7 +146,7 @@ password alongside the encrypted file. Put global flags before the command.
     nb-toolkit --non-interactive --vault-password-file /run/secrets/nb-vault-password groups
 
 Unattended reads bypass the interactive cache. Missing credentials or invalid
-files fail closed. Non-interactive mode refuses interactive login, apply, peer changes and restore --write. Local edit and recovery commands can
+files fail closed. Non-interactive mode refuses interactive login, apply, peer writes and restore --write or --live. Local edit and recovery commands can
 still change YAML. Never put a token or password on the command line.
 
 For collection calls the toolkit encrypts temporary extra variables with a
@@ -249,7 +249,8 @@ comments and custom formatting. No edit contacts NetBird. Run apply once when re
     nb-toolkit restore VERSION_ID --write
     nb-toolkit recover
 
-Use an ID from history. Restore checks the snapshot SHA-256 and configuration
+For bulk peer history, see [live reversal](docs/commands.md#bulk-peers).
+For YAML versions, restore checks the snapshot SHA-256 and configuration
 path, then shows a diff. --write additionally requires RESTORE and saves the
 current YAML first. Restoration replaces the full managed YAML file set,
 including removing files added since that version. Other files are untouched.
@@ -268,7 +269,7 @@ available. A started or interrupted entry is inconclusive. Check live state.
 
 ## DNS names and configured access
 
-In 0.0.2, `nb_dns --list` groups names by the **source of an enabled allow
+`nb_dns --list` groups names by the **source of an enabled allow
 rule**. Scripts that need the alpha.3 DNS visibility list should use
 `nb_dns --list --distribution`.
 
@@ -325,7 +326,7 @@ with `--access`, grant details. Partial snapshots exit with status 2.
     nb-toolkit dump
 
 Use filters before `set` and settings after it. Inspect by address or ID.
-Changes require one ID and interactive approval.
+Use one ID for individual settings. Writes require interactive approval.
 
     nb_peers -a 192.0.2.10
     nb_peers --group Servers
@@ -336,6 +337,23 @@ Changes require one ID and interactive approval.
 The last command adds the peer to Servers, keeps its other memberships and
 disables login expiration. These are separate live writes without YAML
 rollback. See [peer changes and recovery](docs/commands.md#set-peer).
+
+### Bulk peers (beta)
+
+Inspect a group, preview the changes, then omit `--check` to review and approve.
+Use an IPv4 range inside the account network. Test on a disposable instance first.
+
+    nb_peers --group ABCD --exclude Servers
+    nb_peers --group ABCD --exclude Servers set --addresses=192.0.2.20..40 --check
+    nb_peers --group ABCD set --login-expiration=false --check
+    nb_peers --group ABCD set --group Readers --check
+
+Already compliant addresses stay in place. Occupied IPs are skipped, including
+offline peers. Each bulk operation saves private history before writing.
+Failures can leave partial changes. Read [bulk selection, allocation and recovery](docs/commands.md#bulk-peers)
+before approving. Direct API changes do not update managed YAML.
+
+## Offline verification
 
 Run offline tests from the checkout in the Ansible environment
 

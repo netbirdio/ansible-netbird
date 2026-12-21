@@ -135,7 +135,7 @@ class Store:
         row = json.loads(path.read_bytes())
         atomic(path, encode(dict(row, status=status, **details)))
 
-    def load(self, key):
+    def snapshot(self, key):
         if not re.fullmatch(r"\d{8}T\d{6}Z-[0-9a-f]{10}", key):
             raise ValueError("Invalid version ID")
         folder = self.versions / key
@@ -145,6 +145,12 @@ class Store:
         value = json.loads(data)
         if value["root"] != str(self.root):
             raise ValueError("Version belongs to a different configuration directory")
+        return value
+
+    def load(self, key):
+        value = self.snapshot(key)
+        if "bulk" in value:
+            raise ValueError("Expected a YAML version")
         return value["config"]
 
     def write(self, snapshot, names):

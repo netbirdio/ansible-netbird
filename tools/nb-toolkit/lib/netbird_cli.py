@@ -18,7 +18,7 @@ from netbird_store import Store, files, parse
 def arguments(argv):
     from netbird_dns import add_options
     parser = argparse.ArgumentParser(prog="nb-toolkit", allow_abbrev=False)
-    parser.add_argument("--version", action="version", version="nb-toolkit 0.0.2")
+    parser.add_argument("--version", action="version", version="nb-toolkit 0.0.3")
     parser.add_argument("--non-interactive", action="store_true", help="never prompt")
     parser.add_argument("--vault-password-file", type=Path, help="private file outside Git")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -33,15 +33,18 @@ def arguments(argv):
     doctor.add_argument("--online", action="store_true", help="also check API group access")
     peers = commands.add_parser("peers", help="list, inspect or change peers", allow_abbrev=False)
     peers.add_argument("--group", dest="filter_group", action="append", metavar="GROUP", help="filter by membership")
+    peers.add_argument("--exclude", action="append", metavar="GROUP", help="exclude members of this group")
     selector = peers.add_mutually_exclusive_group()
     selector.add_argument("--id", action="append", metavar="ID", help="inspect or change one peer")
     selector.add_argument("-a", action="append", metavar="IP", help="inspect by IPv4 address")
-    change = peers.add_subparsers(dest="action").add_parser(
-        "set", allow_abbrev=False, help="change one peer selected by --id")
-    change.add_argument("--address", dest="ip", metavar="IP", help="set IPv4 address")
-    change.add_argument("--rename", dest="name", metavar="NAME")
-    change.add_argument("--group", action="append", help="add to an existing group by exact name")
-    change.add_argument("--login-expiration", choices=["true", "false"])
+    peer_set = peers.add_subparsers(dest="action").add_parser(
+        "set", allow_abbrev=False, help="change one ID or selected group members")
+    peer_set.add_argument("--address", dest="ip", metavar="IP", help="set IPv4 address")
+    peer_set.add_argument("--addresses", metavar="START..END", help="allocate IPv4 addresses to group members")
+    peer_set.add_argument("--check", action="store_true", help="preview without writing")
+    peer_set.add_argument("--rename", dest="name", metavar="NAME")
+    peer_set.add_argument("--group", action="append", help="add to an existing group by exact name")
+    peer_set.add_argument("--login-expiration", choices=["true", "false"])
     for name in ("groups", "networks", "policies"):
         commands.add_parser(name, help="list " + name)
     add_options(commands.add_parser("dns", help="inspect DNS and access paths"))
@@ -61,9 +64,11 @@ def arguments(argv):
     history = commands.add_parser("history", help="list local versions")
     for cmd in (plan, history):
         cmd.add_argument("--json", action="store_true")
-    restore = commands.add_parser("restore", help="preview or restore saved YAML")
+    restore = commands.add_parser("restore", allow_abbrev=False, help="preview or restore YAML or bulk peer changes")
     restore.add_argument("id")
-    restore.add_argument("--write", action="store_true")
+    modes = restore.add_mutually_exclusive_group()
+    modes.add_argument("--write", action="store_true", help="restore YAML only")
+    modes.add_argument("--live", action="store_true", help="review and reverse a bulk peer operation online")
     commands.add_parser("recover", help="undo an interrupted edit")
     change = commands.add_parser("edit", help="stage one YAML edit or a batch")
     change.add_argument("kind", nargs="?", choices=[*KINDS, *CHILDREN])
@@ -76,21 +81,27 @@ def arguments(argv):
     change.add_argument("--batch", type=Path)
     args = parser.parse_args(argv)
     if args.command == "peers":
-        for field in ("id", "a", "filter_group", "group"):
+        for field in ("id", "a", "filter_group", "exclude", "group"):
             values = getattr(args, field, None)
             if values:
                 if len(values) != 1:
                     peers.error("specify each peer filter and target group only once")
                 setattr(args, field, values[0])
-        if any(v is not None and not v.strip() for v in (args.id, args.a, args.filter_group)):
+        if any(v is not None and not v.strip() for v in (args.id, args.a, args.filter_group, args.exclude)):
             peers.error("empty peer filter")
+        if args.exclude and not args.filter_group:
+            peers.error("--exclude requires --group")
         if args.action:
-            changes = (args.ip, args.name, args.group, args.login_expiration)
+            changes = (args.ip, args.name, args.group, args.login_expiration, args.addresses)
             if any(v is not None and not v.strip() for v in changes):
-                change.error("empty setting")
-            if not args.id or not any(changes):
-                change.error("set requires --id before set and at least one change after it")
-            args.command = "set-peer"
+                peer_set.error("empty setting")
+            if args.a or not (args.id or args.filter_group) or not any(changes):
+                peer_set.error("use --id or --group before set and at least one setting after it")
+            if args.id and args.addresses:
+                peer_set.error("use --address with --id")
+            if not args.id and (args.ip or args.name):
+                peer_set.error("--address and --rename require --id")
+            args.command = "set-peer" if args.id else "bulk-peers"
         elif args.id or args.a:
             args.command = "peer"
     return args
@@ -116,7 +127,10 @@ def run(args, store):
             print(json.dumps(rows))
         else:
             for row in rows:
-                print(row["id"], row["kind"], row["status"], row.get("count", ""), row.get("target", ""))
+                count = row.get("count", "")
+                if "attempted" in row:
+                    count = f"{row['verified']}/{count} verified"
+                print(row["id"], row["kind"], row["status"], count, row.get("target", ""))
         return 0
     if args.command == "recover":
         store.recover()
@@ -124,6 +138,9 @@ def run(args, store):
         return 0
     if store.journal.exists():
         raise ValueError("Interrupted local edit. Run nb-toolkit recover first")
+    if args.command == "bulk-peers":
+        from netbird_bulk import bulk
+        return bulk(args, store)
     if args.command == "plan":
         result = preview(store, args.fresh, args.full)
         if args.json:
@@ -133,11 +150,18 @@ def run(args, store):
         return 0
     if args.command == "apply":
         return apply(store)
+    if args.command == "restore":
+        saved = store.snapshot(args.id)
+        if "bulk" in saved:
+            from netbird_bulk import restore_bulk
+            return restore_bulk(args, store, saved["bulk"])
+        if args.live:
+            raise ValueError("--live requires a bulk peer version")
     old = files(store.root)
     if args.command == "edit":
         new = edit(old, operations(args))
     else:
-        new = store.load(args.id)
+        new = saved["config"]
         for name in sorted(set(old) | set(new)):
             print("".join(difflib.unified_diff(old.get(name, "").splitlines(True),
                                                new.get(name, "").splitlines(True),
@@ -248,9 +272,10 @@ def dispatch(argv):
         ring.clear()
         print("Session credential cleared.")
         return 0
-    if args.non_interactive and (args.command in ("apply", "set-peer")
+    if args.non_interactive and (args.command == "apply"
+                                 or (args.command in ("bulk-peers", "set-peer") and not getattr(args, "check", False))
                                  or (args.command == "login" and not args.status)
-                                 or (args.command == "restore" and args.write)):
+                                 or (args.command == "restore" and (args.write or args.live))):
         raise ValueError("This command requires interactive approval")
     if args.command == "doctor":
         doctor()
@@ -265,7 +290,7 @@ def dispatch(argv):
         return login(args)
     if args.command not in ("edit", "history", "restore", "recover"):
         auth.authenticate(args.non_interactive, args.vault_password_file)
-        if args.command not in ("plan", "apply"):
+        if args.command not in ("plan", "apply", "bulk-peers"):
             return inventory(args)
     config = config_path()
     state = Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state") / "netbird-ansible"
