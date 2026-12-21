@@ -2,7 +2,7 @@
 from urllib.parse import quote
 from functools import lru_cache
 
-from netbird_live import fetch, references
+from netbird_live import ACCOUNT_GROUPS, fetch, references, router_aliases, unique_names
 from netbird_compare import identity, indexed, matches
 
 
@@ -11,7 +11,8 @@ def api_list(endpoint):
     return fetch(endpoint)
 
 
-def live_children(exported, rows, fields):
+def live_children(exported, rows, fields, wanted=()):
+    targets = indexed(wanted)
     previous = indexed(exported)
     result = []
     for row in rows:
@@ -21,28 +22,49 @@ def live_children(exported, rows, fields):
                 value = row[field]
                 if field in ("sources", "destinations", "groups") and isinstance(value, list):
                     names = {g["id"]: g["name"] for g in api_list("groups")}
-                    value = references(value, names)
+                    value = references(value, names, targets.get(identity(row), {}).get(field))
                 entry[field] = value
         result.append(entry)
     return result
 
 
+def exported_groups(values, wanted):
+    groups = api_list("groups")
+    names = unique_names(groups)
+    explicit = set(wanted or ()) - {g["name"] for g in groups}
+    reverse = {name: gid for gid, name in names.items() if gid in explicit}
+    return [reverse.get(value, value) for value in values or []]
+
+
 def verify_export(section, wanted, current):
     # Only query the API for a discrepancy in a field the export may render differently.
     if section == "netbird_settings":
-        field = "ipv6_enabled_groups"
-        if field in wanted and (field not in current or not matches(wanted[field], current[field], field)):
+        current = dict(current)
+        for field in ACCOUNT_GROUPS:
+            if field not in wanted or matches(wanted[field], current.get(field), field):
+                continue
             accounts = api_list("accounts")
             if len(accounts) != 1:
-                raise ValueError("cannot determine account for IPv6 settings")
+                raise ValueError("cannot determine account for group settings")
             settings = accounts[0]["settings"]
-            if field in settings:
-                current = dict(current)
-                value = settings[field]
-                if value and isinstance(value, list):
-                    names = {g["id"]: g["name"] for g in api_list("groups")}
-                    value = [names.get(v, v) if isinstance(v, str) else v for v in value]
-                current[field] = value
+            if field == "extra_network_traffic_logs_groups":
+                value = (settings.get("extra") or {}).get("network_traffic_logs_groups", settings.get(field))
+            else:
+                value = settings.get(field)
+            if value is not None:
+                names = {g["id"]: g["name"] for g in api_list("groups")}
+                current[field] = references(value, names, wanted[field])
+        return current
+    if section == "netbird_dns_disabled_management_groups" and not matches(wanted, current, section):
+        names = {g["id"]: g["name"] for g in api_list("groups")}
+        return references(api_list("dns/settings")["disabled_management_groups"], names, wanted)
+    if section in ("netbird_dns_zones", "netbird_dns_nameserver_groups"):
+        field = "groups" if section == "netbird_dns_nameserver_groups" else "distribution_groups"
+        actual = indexed(current)
+        for item in wanted:
+            old = actual.get(item["name"])
+            if old and field in item and not matches(item[field], old.get(field), field):
+                old[field] = exported_groups(old.get(field), item[field])
         return current
     if section not in ("netbird_networks", "netbird_policies"):
         return current
@@ -52,6 +74,15 @@ def verify_export(section, wanted, current):
     for item in wanted:
         name = identity(item)
         old = actual.get(name)
+        if network and old and item.get("routers") and not matches(item["routers"], old.get("routers"), "routers"):
+            requested = {r["peer"] for r in item["routers"] if r.get("peer")}
+            groups = [g for r in item["routers"] for g in r.get("peer_groups") or []]
+            aliases = router_aliases(api_list("peers"), requested) if requested else {}
+            for router in old.get("routers") or []:
+                if router.get("peer") in aliases:
+                    router["peer"] = aliases[router["peer"]]
+                if groups and router.get("peer_groups"):
+                    router["peer_groups"] = exported_groups(router["peer_groups"], groups)
         if old is None or field not in item or matches(item[field], old.get(field), field):
             continue
         parent = indexed(api_list(endpoint)).get(name)
@@ -65,5 +96,5 @@ def verify_export(section, wanted, current):
             fields = ("name", "sources", "destinations", "enabled", "description", "ports",
                       "port_ranges", "action", "protocol", "bidirectional")
         actual[name] = dict(old)
-        actual[name][field] = live_children(old.get(field) or [], rows, fields)
+        actual[name][field] = live_children(old.get(field) or [], rows, fields, item[field])
     return list(actual.values())

@@ -83,13 +83,39 @@ def agent_settings(wanted, get):
     return settings
 
 
-def references(values, names):
+ACCOUNT_GROUPS = ("ipv6_enabled_groups", "peer_expose_groups", "extra_network_traffic_logs_groups")
+
+
+def references(values, names, wanted=()):
+    """Keep explicitly requested IDs. A supplied name is already resolved."""
+    explicit = set(wanted or ()) - set(names.values()) if wanted else set()
     result = []
     for value in values or []:
         if isinstance(value, dict):
-            value = value.get("name") or value["id"]
-        result.append(names.get(value, value))
+            if value.get("name") and value.get("id") not in explicit:
+                result.append(value["name"])
+                continue
+            value = value["id"]
+        result.append(value if value in explicit else names.get(value, value))
     return result
+
+
+def router_aliases(peers, requested):
+    # As in configure, a display name takes precedence over a hostname.
+    ids = {peer["id"]: peer["id"] for peer in peers}
+    for field in ("hostname", "name"):
+        aliases = {}
+        for peer in peers:
+            alias = peer.get(field)
+            if alias:
+                aliases[alias] = peer["id"] if alias not in aliases else None
+        ids.update(aliases)
+    preferred = {}
+    for ref in requested:
+        pid = ids.get(ref)
+        if pid:
+            preferred[pid] = ref if pid not in preferred else None
+    return {alias: preferred[pid] for alias, pid in ids.items() if preferred.get(pid)}
 
 
 def unique_names(rows):
@@ -130,8 +156,16 @@ def read_sections(desired, get=fetch, all_networks=False):
 
     group_counts = Counter(groups.values())
 
-    def resolve(values):
-        return references(values, groups)
+    def resolve(values, wanted=()):
+        return references(values, groups, wanted)
+
+    @lru_cache(maxsize=None)
+    def targets(section):
+        return {item["name"]: item for item in desired.get(section, [])}
+
+    @lru_cache(maxsize=None)
+    def peers():
+        return get("peers")
 
     @lru_cache(maxsize=None)
     def lookup(kind):
@@ -144,7 +178,7 @@ def read_sections(desired, get=fetch, all_networks=False):
                 else:
                     rows.extend(get(child_path("networks", network, "resources")))
             return unique_names(rows)
-        return unique_names(get(kind))
+        return unique_names(peers() if kind == "peers" else get(kind))
 
     current = {key: raw[ENDPOINTS[key]] for key in desired}
     if "accounts" in raw:
@@ -153,17 +187,21 @@ def read_sections(desired, get=fetch, all_networks=False):
         settings = dict(raw["accounts"][0]["settings"])
         for key, value in (settings.get("extra") or {}).items():
             settings["extra_" + key] = value
-        if "ipv6_enabled_groups" in settings:
-            settings["ipv6_enabled_groups"] = resolve(settings["ipv6_enabled_groups"])
+        for key in ACCOUNT_GROUPS:
+            if key in settings:
+                settings[key] = resolve(settings[key], desired["netbird_settings"].get(key))
         current["netbird_settings"] = settings
     if "dns/settings" in raw:
-        current["netbird_dns_disabled_management_groups"] = resolve(raw["dns/settings"]["disabled_management_groups"])
+        key = "netbird_dns_disabled_management_groups"
+        current[key] = resolve(raw["dns/settings"]["disabled_management_groups"], desired[key])
     for ns in raw.get("dns/nameservers", []):
-        ns["groups"] = resolve(ns["groups"])
+        wanted = targets("netbird_dns_nameserver_groups").get(ns.get("name"), {})
+        ns["groups"] = resolve(ns["groups"], wanted.get("groups"))
         ns.setdefault("domains", [])
     for zone in raw.get("dns/zones", []):
-        zone["distribution_groups"] = resolve(zone["distribution_groups"])
-    policies = {item["name"]: item for item in desired.get("netbird_policies", [])}
+        wanted = targets("netbird_dns_zones").get(zone.get("name"), {})
+        zone["distribution_groups"] = resolve(zone["distribution_groups"], wanted.get("distribution_groups"))
+    policies = targets("netbird_policies")
     for policy in raw.get("policies", []):
         wanted = policies.get(policy["name"], {})
         if policy.get("source_posture_checks") and "source_posture_checks" in wanted:
@@ -203,17 +241,21 @@ def read_sections(desired, get=fetch, all_networks=False):
                 rule[key] = ref
             for field in ("sources", "destinations"):
                 if field in rule:
-                    rule[field] = resolve(rule[field])
+                    rule[field] = resolve(rule[field], target.get(field))
     for network in raw.get("networks", []):
         if all_networks or network["name"] in managed:
-            wanted_network = next((n for n in desired.get("netbird_networks", [])
-                                   if n["name"] == network["name"]), {})
+            wanted_network = targets("netbird_networks").get(network["name"], {})
             explicit = {r["peer"] for r in wanted_network.get("routers", []) if r.get("peer")}
+            aliases = {}
+            if explicit and any(r.get("peer") and r["peer"] not in explicit for r in network["routers"]):
+                aliases = router_aliases(peers(), explicit)
+            peer_groups = [g for r in wanted_network.get("routers", []) for g in r.get("peer_groups") or []]
+            resources = {r["name"]: r for r in wanted_network.get("resources", [])}
             for router in network["routers"]:
                 peer = router.get("peer")
-                if peer and peer not in explicit and explicit:
-                    router["peer"] = lookup("peers").get(peer, peer)
-                router["peer_groups"] = resolve(router.get("peer_groups"))
+                if peer in aliases:
+                    router["peer"] = aliases[peer]
+                router["peer_groups"] = resolve(router.get("peer_groups"), peer_groups)
             for resource in network["resources"]:
-                resource["groups"] = resolve(resource["groups"])
+                resource["groups"] = resolve(resource["groups"], resources.get(resource.get("name"), {}).get("groups"))
     return current

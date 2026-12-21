@@ -76,6 +76,32 @@ def observe(store, desired, full):
         return "export", {k: verify_export(k, v, exported[k]) for k, v in desired.items()}
 
 
+def include_policy_dependencies(wanted, delta):
+    """Configure preflight builds its agent-network maps from declarations only."""
+    doc = delta.get("agent_network.yml", {})
+    policies = doc.get("netbird_an_policies", [])
+    included = []
+    for field, section in (("destination_provider_ids", "netbird_an_providers"),
+                           ("guardrail_ids", "netbird_an_guardrails")):
+        required = {ref for policy in policies if policy.get("state") != "absent"
+                    for ref in policy.get(field) or []}
+        if not required:
+            continue
+        declared = indexed(wanted.get(section, []))
+        pending = indexed(doc.get(section, []))
+        for name in sorted(required):
+            item = declared.get(name)
+            if not item or item.get("state") == "absent":
+                raise ValueError(f"Missing active declaration in {section}: {name}")
+            if name in pending:
+                continue
+            if redact(item) != item or item.get("update_api_key"):
+                raise ValueError(f"Manage sensitive dependency separately: {section} {name}")
+            doc.setdefault(section, []).append(item)
+            included.append(dict(section=section, name=name))
+    return included
+
+
 def plan(store, snapshot, full=False):
     wanted, paths = sections(snapshot)
     if not wanted:
@@ -103,7 +129,8 @@ def plan(store, snapshot, full=False):
         for name, before, after, action in pairs:
             changes.append(dict(section=key, file=paths[key], action=action, name=name,
                                 before=before, desired=after))
-    return dict(schema=1, source=source, target=auth.current.url,
+    dependencies = include_policy_dependencies(wanted, delta)
+    return dict(schema=1, source=source, target=auth.current.url, dependencies=dependencies,
                 config_sha256=digest(encode(snapshot)), pending=bool(changes),
                 count=len(changes), changes=changes), delta, live
 
@@ -162,6 +189,8 @@ def show(result):
             before = {k: before.get(k) for k in after if k != "state"}
         print("  live", json.dumps(before))
         print("  desired", json.dumps(after))
+    for dep in result.get("dependencies", []):
+        print("Unchanged dependency", dep["section"], json.dumps(dep["name"]))
     print("Configuration changes pending:", "YES" if result["pending"] else "NO", result["count"])
 
 

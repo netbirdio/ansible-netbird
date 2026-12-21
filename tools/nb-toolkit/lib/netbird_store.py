@@ -63,7 +63,10 @@ def sync_directory(directory):
 
 
 def mkdir(directory):
-    if not directory.exists():
+    if directory.exists():
+        if not directory.is_dir():
+            raise NotADirectoryError(directory)
+    else:
         mkdir(directory.parent)
         directory.mkdir(mode=0o700, exist_ok=True)
         sync_directory(directory.parent)
@@ -135,7 +138,7 @@ class Store:
         self.root, self.state = outside_git(root), outside_git(state)
         if self.root == self.state or self.root in self.state.parents or self.state in self.root.parents:
             raise ValueError("Use separate configuration and state directories")
-        self.state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        mkdir(self.state)
         if os.name == "posix":
             if self.state.stat().st_uid != os.getuid():
                 raise ValueError("State directory must belong to the current user")
@@ -220,7 +223,10 @@ class Store:
             self.finish(folder, "saved")
             self.journal.unlink()
             sync_directory(self.state)
-        except BaseException:
-            self.recover()
+        except BaseException as original:
+            try:
+                self.recover()
+            except BaseException as recovery:
+                original.recovery_error = recovery
             raise
         return folder.name

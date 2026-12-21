@@ -1,0 +1,144 @@
+"""Regression tests for API, export, dependency and recovery review cases."""
+import copy
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import netbird_auth as auth
+from netbird_cli import safe_error
+from netbird_compare import difference
+from netbird_delta import verify_export
+from netbird_deploy import plan
+from netbird_live import read_sections, references, router_aliases
+from netbird_store import Store
+
+GROUPS = [{"id": "g", "name": "Team"}, {"id": "h", "name": "Other"}]
+
+
+class References(unittest.TestCase):
+    def test_named_dict_is_not_an_id(self):
+        names = {"id-a": "Team", "id-b": "id-a"}
+        refs = [dict(id="id-b", name="id-a"), dict(name="id-a"), dict(id="id-a"), "id-a"]
+        self.assertEqual(references(refs, names), ["id-a", "id-a", "Team", "Team"])
+        self.assertEqual(references(refs, names, ["id-a"]), ["id-a", "id-a", "Team", "Team"])
+
+    def test_settings_api_and_export(self):
+        values = dict(ipv6_enabled_groups=["Team"], peer_expose_groups=["Other", "g"],
+                      extra_network_traffic_logs_groups=["Team"])
+        settings = dict(ipv6_enabled_groups=["g"], peer_expose_groups=["g", "h"],
+                        extra=dict(network_traffic_logs_groups=["g"]))
+        data = dict(groups=GROUPS, accounts=[dict(settings=settings)])
+        section = "netbird_settings"
+        live = read_sections({section: values}, data.__getitem__)[section]
+        with patch("netbird_delta.api_list", side_effect=data.__getitem__):
+            exported = verify_export(section, values, {})
+        for current in (live, exported):
+            self.assertEqual(difference(section, values, current), ({}, []))
+            self.assertTrue(difference(section, dict(peer_expose_groups=["g"]), current)[1])
+
+    def test_group_ids_per_rule(self):
+        key = "netbird_policies"
+        wanted = [dict(name="Office", rules=[dict(name="Allow", sources=["g"], destinations=["Team"])])]
+        raw = [dict(name="Office", rules=[dict(name="Allow", sources=[dict(id="g", name="Team")],
+                                             destinations=["g"])])]
+        data = dict(groups=GROUPS, policies=raw)
+        actual = read_sections({key: wanted}, lambda path: copy.deepcopy(data[path]))
+        self.assertEqual(actual[key], wanted)
+        with patch("netbird_delta.api_list", side_effect=data.__getitem__):
+            exported = verify_export(key, wanted, [dict(name="Office", rules=[])])
+        self.assertEqual(exported, wanted)
+
+    def test_dns_and_network_ids(self):
+        desired = {"netbird_dns_zones": [dict(name="Zone", distribution_groups=["g"])],
+                   "netbird_dns_nameserver_groups": [dict(name="Resolver", groups=["h"])],
+                   "netbird_dns_disabled_management_groups": ["g"],
+                   "netbird_networks": [dict(name="Site", routers=[dict(peer_groups=["h"])],
+                                             resources=[dict(name="Web", groups=["g"])])]}
+        data = {"groups": GROUPS, "dns/zones": [dict(name="Zone", distribution_groups=["g"], records=[])],
+                "dns/nameservers": [dict(name="Resolver", groups=["h"])],
+                "dns/settings": dict(disabled_management_groups=["g"]),
+                "networks": [dict(name="Site", id="n")], "networks/n/routers": [dict(peer_groups=["h"])],
+                "networks/n/resources": [dict(name="Web", groups=["g"])]}
+        live = read_sections(desired, data.__getitem__)
+        for key, value in desired.items():
+            self.assertFalse(difference(key, value, live[key])[1])
+        with patch("netbird_delta.api_list", side_effect=data.__getitem__):
+            key = "netbird_dns_zones"
+            self.assertEqual(verify_export(key, desired[key], [dict(name="Zone", distribution_groups=["Team"])]),
+                             desired[key])
+
+    def test_router_aliases(self):
+        key = "netbird_networks"
+        peers = [dict(id="p", name="Gateway", hostname="gateway-host")]
+        data = {"groups": [], "peers": peers, "networks": [dict(name="Site", id="n")],
+                "networks/n/routers": [dict(peer="gateway-host")], "networks/n/resources": []}
+        for peer in ("Gateway", "p"):
+            wanted = [dict(name="Site", routers=[dict(peer=peer)])]
+            live = read_sections({key: wanted}, lambda path: copy.deepcopy(data[path]))
+            self.assertFalse(difference(key, wanted, live[key])[1])
+            with patch("netbird_delta.api_list", side_effect=data.__getitem__):
+                old = [dict(name="Site", routers=[dict(peer="gateway-host")])]
+                self.assertEqual(verify_export(key, wanted, old), wanted)
+        peers.append(dict(id="q", name="Other", hostname="gateway-host"))
+        self.assertNotIn("gateway-host", router_aliases(peers, {"Gateway"}))
+        peers.append(dict(id="s", name="gateway-host"))
+        self.assertEqual(router_aliases(peers, {"s"})["gateway-host"], "s")
+
+
+class Dependencies(unittest.TestCase):
+    def setUp(self):
+        self.provider = dict(name="Provider", enabled=True)
+        self.guard = dict(name="Guard", checks=[])
+        self.policy = dict(name="Policy", destination_provider_ids=["Provider"], guardrail_ids=["Guard"])
+        self.wanted = dict(netbird_an_providers=[self.provider, dict(name="Unused")],
+                           netbird_an_guardrails=[self.guard], netbird_an_policies=[self.policy])
+        self.live = dict(self.wanted, netbird_an_policies=[])
+
+    def preview(self):
+        with patch("netbird_deploy.observe", return_value=("export", self.live)), \
+                patch.object(auth, "current", auth.Credentials("https://example.test", "synthetic")):
+            result, delta, _ = plan(None, {"an.yml": json.dumps(self.wanted)})
+        return result, delta["agent_network.yml"]
+
+    def test_only_required_dependencies(self):
+        result, doc = self.preview()
+        self.assertEqual(result["count"], 1)
+        self.assertEqual([d["name"] for d in result["dependencies"]], ["Provider", "Guard"])
+        self.assertEqual(doc["netbird_an_providers"], [self.provider])
+        self.assertEqual(doc["netbird_an_guardrails"], [self.guard])
+        self.live["netbird_an_providers"] = []
+        result, doc = self.preview()
+        self.assertEqual(doc["netbird_an_providers"].count(self.provider), 1)
+        self.assertEqual([d["name"] for d in result["dependencies"]], ["Guard"])
+
+    def test_missing_or_sensitive_dependency(self):
+        self.provider["api_key"] = "synthetic"
+        with self.assertRaisesRegex(ValueError, "sensitive"):
+            self.preview()
+        self.provider["state"] = "absent"
+        with self.assertRaisesRegex(ValueError, "Missing active"):
+            self.preview()
+
+
+class Recovery(unittest.TestCase):
+    def test_initial_state_parent_sync(self):
+        with TemporaryDirectory() as tmp, patch("netbird_store.sync_directory") as sync:
+            root = Path(tmp).resolve()
+            Store(root / "config", root / "parent/state")
+            self.assertEqual([c.args[0] for c in sync.call_args_list], [root, root / "parent"])
+
+    def test_double_failure(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            store = Store(root / "config", root / "state")
+            store.root.mkdir()
+            original = OSError("original failure")
+            with patch.object(store, "write", side_effect=original), \
+                    patch.object(store, "recover", side_effect=ValueError("recovery failure")), \
+                    self.assertRaises(OSError) as caught:
+                store.commit("edit", {}, {"test.yml": "{}"})
+            self.assertIs(caught.exception, original)
+            self.assertIn("recovery failure", safe_error(original))
+            self.assertTrue(store.journal.exists())

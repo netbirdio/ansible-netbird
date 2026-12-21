@@ -3,6 +3,7 @@
 # Hosts may export these memberships and inventory rows in a different order.
 UNORDERED = {"source_posture_checks", "groups", "peer_groups", "sources", "destinations", "auto_groups",
              "ports", "routers", "resources", "records", "distribution_groups", "ipv6_enabled_groups",
+             "peer_expose_groups", "extra_network_traffic_logs_groups",
              "netbird_dns_disabled_management_groups"}
 
 
