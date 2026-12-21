@@ -175,12 +175,55 @@ class Workflow(unittest.TestCase):
     def test_full_export_and_cache(self):
         def export(name, options, log):
             self.assertEqual(name, "export_netbird_config")
-            (Path(options["export_dir"]) / "groups.yml").write_text(json.dumps(LIVE))
+            root = Path(options["export_dir"])
+            (root / PATH).parent.mkdir()
+            (root / PATH).write_text(json.dumps(LIVE))
+            (root / "raw").mkdir()
+            (root / "raw/groups_raw.yml").write_text(json.dumps(LIVE[GROUP]))
+            (root / "raw/peers_reference.yml").write_text(json.dumps(EMPTY))
             return 0
         with patch("netbird_deploy.playbook", side_effect=export):
             result = preview(self.store, False, True)
         self.assertFalse(result["pending"])
         self.assertEqual(result["source"], "export")
+        self.assertFalse((self.store.state / "preview.json").exists())
+
+    def test_fallback_reports_drift_even_if_raw_matches(self):
+        key = "netbird_posture_checks"
+        path = "access_control/posture_checks.yml"
+        desired = {key: [{"name": "Example check"}]}
+        (self.store.root / path).write_text(json.dumps(desired))
+
+        def export(name, options, log):
+            root = Path(options["export_dir"])
+            (root / "access_control").mkdir()
+            (root / PATH).write_text(json.dumps(LIVE))
+            (root / path).write_text(json.dumps({key: []}))
+            (root / "raw").mkdir()
+            (root / "raw/posture_checks_raw.yml").write_text(json.dumps(desired[key]))
+            return 0
+        with patch("netbird_deploy.playbook", side_effect=export):
+            result = preview(self.store, True, False)
+        self.assertEqual(result["source"], "export")
+        self.assertEqual(result["count"], 1)
+        self.assertEqual(result["changes"][0]["section"], key)
+
+    def test_full_export_rejects_duplicate_sections(self):
+        def export(name, options, log):
+            for filename in ("groups.yml", "other.yaml"):
+                (Path(options["export_dir"]) / filename).write_text(json.dumps(LIVE))
+            return 0
+        with patch("netbird_deploy.playbook", side_effect=export):
+            with self.assertRaisesRegex(ValueError, "Duplicate exported section"):
+                preview(self.store, False, True)
+
+    def test_full_export_rejects_list_outside_raw(self):
+        def export(name, options, log):
+            (Path(options["export_dir"]) / "groups.yml").write_text(json.dumps(LIVE[GROUP]))
+            return 0
+        with patch("netbird_deploy.playbook", side_effect=export):
+            with self.assertRaisesRegex(ValueError, "Expected mapping in groups.yml"):
+                preview(self.store, False, True)
 
     def test_json_plan(self):
         with patch("netbird_deploy.read_sections", return_value=EMPTY), redirect_stdout(io.StringIO()) as out:

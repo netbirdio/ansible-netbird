@@ -18,7 +18,7 @@ from netbird_store import Store, files, parse
 def arguments(argv):
     from netbird_dns import add_options
     parser = argparse.ArgumentParser(prog="nb-toolkit", allow_abbrev=False)
-    parser.add_argument("--version", action="version", version="nb-toolkit 0.0.6.1")
+    parser.add_argument("--version", action="version", version="nb-toolkit 0.0.7")
     parser.add_argument("--non-interactive", action="store_true", help="never prompt")
     parser.add_argument("--vault-password-file", type=Path, help="private file outside Git")
     commands = parser.add_subparsers(dest="command", required=True)

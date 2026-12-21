@@ -7,7 +7,7 @@ import tempfile
 
 SOURCE = Path(__file__).resolve().parent
 PREFIX = Path.home() / ".local"
-RELEASE = PREFIX / "share/nb-toolkit/releases/0.0.6.1"
+RELEASE = PREFIX / "share/nb-toolkit/releases/0.0.7"
 COMMANDS = ("nb-toolkit", "nb_groups", "nb_peers", "nb_policies", "nb_networks", "nb_dns", "nb_login", "nb_logout")
 FILES = ["LICENSE", "README.md", "bin/nb-toolkit"] + [
     f"lib/netbird_{module}.py" for module in

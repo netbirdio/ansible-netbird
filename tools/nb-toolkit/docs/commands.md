@@ -1,6 +1,6 @@
 # NetBird Ansible Toolkit command reference
 
-**0.0.6.1 beta** · [Installation and upgrades](../README.md#install-on-a-linux-controller) · [Contribution guide](../CONTRIBUTING.md)
+**0.0.7 beta** · [Installation and upgrades](../README.md#install-on-a-linux-controller) · [Contribution guide](../CONTRIBUTING.md)
 
 Use this guide from the Linux account that owns the configuration. Activate
 the Ansible controller environment first. Examples use synthetic names.
@@ -393,6 +393,10 @@ stop planning. Services use domain identity even when their display names differ
 The API planner resolves peer, policy and resource references on demand.
 For NetBird SSH rules, omit `authorized_groups` to leave grants unmanaged.
 An explicit map manages the complete set of grants, including removals.
+Both forced exports and automatic fallback compare the managed YAML files.
+The collection also writes API responses under `raw/`. These reference files
+are excluded from comparison. Keep them outside your managed YAML directory.
+
 User order within a group is insignificant. Even with `--full`, the planner
 checks managed grants against the live API because export-generated names
 can collide with real rule names. If the rule count changes between reads

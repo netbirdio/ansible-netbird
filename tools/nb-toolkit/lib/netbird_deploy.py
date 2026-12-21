@@ -64,12 +64,18 @@ def observe(store, desired, full):
         if playbook("export_netbird_config", {"export_dir": str(root)}, store.state / "export.log"):
             raise ValueError("Export failed. Check export.log in the state directory")
         exported = {}
-        for text in files(root).values():
+        for path, text in files(root).items():
+            # The collection also saves raw API responses for debugging.
+            if path.startswith("raw/"):
+                continue
             doc = parse(text)
-            if doc:
-                if exported.keys() & doc.keys():
-                    raise ValueError("Duplicate exported section")
-                exported.update(doc)
+            if doc is None:
+                continue
+            if not isinstance(doc, dict):
+                raise ValueError(f"Expected mapping in {path}")
+            if exported.keys() & doc.keys():
+                raise ValueError("Duplicate exported section")
+            exported.update(doc)
         api_list.cache_clear()
         if "netbird_an_settings" in desired:
             exported["netbird_an_settings"] = agent_settings(desired["netbird_an_settings"], api_list)
