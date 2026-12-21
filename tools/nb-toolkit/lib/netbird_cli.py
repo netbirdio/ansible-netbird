@@ -18,7 +18,7 @@ from netbird_store import Store, files, parse
 def arguments(argv):
     from netbird_dns import add_options
     parser = argparse.ArgumentParser(prog="nb-toolkit", allow_abbrev=False)
-    parser.add_argument("--version", action="version", version="nb-toolkit 0.0.5.5")
+    parser.add_argument("--version", action="version", version="nb-toolkit 0.0.5.7")
     parser.add_argument("--non-interactive", action="store_true", help="never prompt")
     parser.add_argument("--vault-password-file", type=Path, help="private file outside Git")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -313,7 +313,7 @@ ERRORS = (OSError, KeyError, ValueError, TypeError, EOFError, ImportError, subpr
 
 
 def safe_error(error):
-    message = str(error)
+    message = "Interrupted" if isinstance(error, KeyboardInterrupt) else str(error)
     if getattr(error, "recovery_error", None) is not None:
         message += f" (recovery also failed: {error.recovery_error}. Inspect pending.json)"
     if auth.current:
@@ -329,7 +329,9 @@ def entry():
         return dispatch(sys.argv[1:])
     except ERRORS as error:
         sys.exit(safe_error(error))
-    except KeyboardInterrupt:
+    except KeyboardInterrupt as error:
+        if getattr(error, "recovery_error", None) is not None:
+            print(safe_error(error), file=sys.stderr)
         sys.exit(130)
     finally:
         auth.current = None

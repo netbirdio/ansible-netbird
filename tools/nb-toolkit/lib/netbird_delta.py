@@ -22,6 +22,7 @@ def live_children(exported, rows, fields, wanted=(), section=None):
         key = index if positional else identity(row, section)
         if positional and not row.get("name"):
             entry = dict(exported[index]) if index < len(exported) else {}
+            entry.pop("name", None)
         else:
             entry = dict(previous.get(row["name"] if positional else key, {}))
         for field in fields:
@@ -90,7 +91,14 @@ def verify_export(section, wanted, current):
                     router["peer"] = aliases[router["peer"]]
                 if groups and router.get("peer_groups"):
                     router["peer_groups"] = exported_groups(router["peer_groups"], groups)
-        if old is None or field not in item or matches(item[field], old.get(field), field):
+        if old is None or field not in item:
+            continue
+        # Export supplies rule-N for unnamed rules. Only the API can confirm
+        # an explicitly requested name that looks like this placeholder.
+        check_name = not network and any(
+            rule.get("name") == f"rule-{index}" for index, rule in enumerate(item[field] or [], 1)
+        )
+        if not check_name and matches(item[field], old.get(field), field):
             continue
         parent = indexed(api_list(endpoint)).get(name)
         if parent is None:

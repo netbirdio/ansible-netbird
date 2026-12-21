@@ -1,5 +1,7 @@
 """Regression tests for API, export, dependency and recovery review cases."""
 import copy
+from io import StringIO
+import os
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import netbird_auth as auth
-from netbird_cli import safe_error
+from netbird_cli import entry, safe_error
 from netbird_compare import difference
 from netbird_delta import verify_export
 from netbird_deploy import plan
@@ -49,6 +51,22 @@ class References(unittest.TestCase):
         with patch("netbird_delta.api_list", side_effect=data.__getitem__):
             exported = verify_export(key, wanted, [dict(name="Office", rules=[])])
         self.assertEqual(exported, wanted)
+
+    def test_export_placeholder_requires_live_name(self):
+        key = "netbird_policies"
+        exported = [dict(name="Office", rules=[dict(name="rule-1", sources=["Team"])])]
+        for group in ("g", "Team"):
+            desired = [dict(name="Office", rules=[dict(name="rule-1", sources=[group])])]
+            for named in (False, True):
+                with self.subTest(group=group, named=named):
+                    rule = dict(sources=["g"])
+                    if named:
+                        rule["name"] = "rule-1"
+                    data = dict(groups=GROUPS, policies=[dict(name="Office", rules=[rule])])
+                    with patch("netbird_delta.api_list", side_effect=data.__getitem__):
+                        actual = verify_export(key, desired, exported)
+                    self.assertEqual(bool(difference(key, desired, actual)[1]), not named)
+                    self.assertEqual(exported[0]["rules"][0]["name"], "rule-1")
 
     def test_unnamed_policy_rules(self):
         key = "netbird_policies"
@@ -154,6 +172,27 @@ class Recovery(unittest.TestCase):
             root = Path(tmp).resolve()
             Store(root / "config", root / "parent/state")
             self.assertEqual([c.args[0] for c in sync.call_args_list], [root, root / "parent"])
+
+    def test_interrupted_write_reports_failed_recovery(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            store = Store(root / "config", root / "state")
+            store.root.mkdir()
+
+            def interrupt(argv):
+                store.commit("edit", {}, {"test.yml": "{}"})
+
+            with patch.object(store, "write", side_effect=KeyboardInterrupt), \
+                    patch.object(store, "recover", side_effect=OSError("rollback failed")), \
+                    patch("netbird_cli.dispatch", side_effect=interrupt), \
+                    patch("netbird_cli.os.umask"), patch.dict(os.environ), \
+                    patch.object(auth, "current", None), patch("sys.stderr", new_callable=StringIO) as err, \
+                    self.assertRaises(SystemExit) as exit_code:
+                entry()
+            self.assertEqual(exit_code.exception.code, 130)
+            self.assertIn("rollback failed", err.getvalue())
+            self.assertIn("pending.json", err.getvalue())
+            self.assertTrue(store.journal.exists())
 
     def test_double_failure(self):
         with TemporaryDirectory() as tmp:
