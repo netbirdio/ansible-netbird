@@ -239,3 +239,67 @@ class Recovery(unittest.TestCase):
             self.assertIs(caught.exception, original)
             self.assertIn("recovery failure", safe_error(original))
             self.assertTrue(store.journal.exists())
+
+
+class RulePermissions(unittest.TestCase):
+    def compare(self, names, live_permissions, desired_permissions, groups=GROUPS):
+        def policy(source, permissions):
+            rules = []
+            for name, grants in zip(names, permissions):
+                row = dict(protocol="netbird-ssh", sources=[source])
+                if name is not None:
+                    row["name"] = name
+                if grants is not None:
+                    row["authorized_groups"] = grants
+                rules.append(row)
+            return [dict(name="Office", rules=rules)]
+
+        section = "netbird_policies"
+        wanted = policy("g", desired_permissions)
+        exported = policy("Team", desired_permissions)
+        for index, rule in enumerate(exported[0]["rules"], 1):
+            rule.setdefault("name", f"rule-{index}")
+        data = dict(groups=groups, policies=policy("g", live_permissions))
+        direct = read_sections({section: wanted}, lambda path: copy.deepcopy(data[path]))[section]
+        with patch("netbird_delta.api_list", side_effect=data.__getitem__):
+            reconciled = verify_export(section, wanted, exported)
+        self.assertEqual(reconciled, direct)
+        return bool(difference(section, wanted, reconciled)[1])
+
+    def test_explicit_empty_name(self):
+        self.assertFalse(self.compare([""], [{"g": ["reader"]}], [{"Team": ["reader"]}]))
+        self.assertEqual(live_children([{"name": "", "enabled": True}], [{"name": ""}],
+                                       ["name"], section="rules"), [{"name": "", "enabled": True}])
+
+    def test_reordered_permissions_are_detected(self):
+        for names in (["SSH", "SSH"], [None, None], ["", ""], ["rule-2", None]):
+            with self.subTest(names=names):
+                self.assertTrue(self.compare(names, [{"g": ["writer"]}, {"g": ["reader"]}],
+                                             [{"Team": ["reader"]}, {"Team": ["writer"]}]))
+
+    def test_missing_live_grants_do_not_inherit_export(self):
+        for value in (None, {}):
+            self.assertTrue(self.compare(["SSH"], [value], [{"Team": ["reader"]}]))
+
+    def test_omitted_map_and_explicit_clear(self):
+        self.assertFalse(self.compare(["SSH"], [{"g": ["reader"]}], [None]))
+        self.assertTrue(self.compare(["SSH"], [{"g": ["reader"]}], [{}]))
+        self.assertFalse(self.compare(["SSH"], [None], [{}]))
+
+    def test_identical_export_still_checks_live_grants(self):
+        section = "netbird_policies"
+        wanted = [dict(name="Office", rules=[dict(name="SSH", protocol="netbird-ssh",
+                                                 authorized_groups={"Team": ["reader"]})])]
+        data = dict(groups=GROUPS, policies=[dict(name="Office", rules=[
+            dict(name="SSH", protocol="netbird-ssh", authorized_groups={"g": ["writer"]})])])
+        with patch("netbird_delta.api_list", side_effect=data.__getitem__):
+            current = verify_export(section, wanted, copy.deepcopy(wanted))
+        self.assertTrue(difference(section, wanted, current)[1])
+
+    def test_permission_ids_and_ambiguous_group_names(self):
+        for groups in (GROUPS, GROUPS + [dict(id="other", name="Team")]):
+            self.assertFalse(self.compare([None], [{"g": ["reader"]}], [{"g": ["reader"]}], groups))
+
+    def test_permission_map_is_complete_and_user_order_is_irrelevant(self):
+        self.assertTrue(self.compare(["SSH"], [{"g": ["reader"], "h": ["writer"]}], [{"Team": ["reader"]}]))
+        self.assertFalse(self.compare(["SSH"], [{"g": ["writer", "reader"]}], [{"Team": ["reader", "writer"]}]))

@@ -8,6 +8,11 @@ UNORDERED = {"source_posture_checks", "groups", "peer_groups", "sources", "desti
 
 
 def matches(wanted, current, field=None):
+    if field == "authorized_groups" and isinstance(wanted, dict):
+        # An explicit map replaces all grants. User order does not affect access.
+        return isinstance(current, dict) and wanted.keys() == current.keys() and all(
+            sorted(users or []) == sorted(current[group] or []) for group, users in wanted.items()
+        )
     if isinstance(wanted, dict):
         return isinstance(current, dict) and all(
             key in current and matches(value, current[key], key)

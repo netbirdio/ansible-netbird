@@ -3,7 +3,7 @@ from collections import Counter
 from urllib.parse import quote
 from functools import lru_cache
 
-from netbird_live import ACCOUNT_GROUPS, fetch, references, router_aliases, unique_names
+from netbird_live import ACCOUNT_GROUPS, authorized_groups, fetch, references, router_aliases, unique_names
 from netbird_compare import identity, indexed, matches
 
 
@@ -23,6 +23,12 @@ def live_children(exported, rows, fields, wanted=(), section=None):
         previous = {r["name"]: r for r in exported if r.get("name") and counts[r["name"]] == 1}
     else:
         previous = indexed(exported, section)
+
+    @lru_cache(maxsize=1)
+    def group_lookup():
+        names = {g["id"]: g["name"] for g in api_list("groups")}
+        return names, Counter(names.values())
+
     result = []
     for index, row in enumerate(rows):
         key = index if positional else identity(row, section)
@@ -32,15 +38,21 @@ def live_children(exported, rows, fields, wanted=(), section=None):
             entry = dict(previous[row["name"]])
         else:
             candidate = exported[index] if index < len(exported) else {}
-            expected = row.get("name") or f"rule-{index + 1}"
+            expected = row.get("name", f"rule-{index + 1}")
             entry = dict(candidate) if candidate.get("name", expected) == expected else {}
             entry.pop("name", None)
+        target = targets.get(key, {})
         for field in fields:
-            if field in row:
+            if field == "authorized_groups":
+                # A positional export entry may belong to another rule.
+                entry.pop(field, None)
+                if field in row or field in target:
+                    entry[field] = authorized_groups(row, target, *group_lookup())
+            elif field in row:
                 value = row[field]
                 if field in ("sources", "destinations", "groups") and isinstance(value, list):
-                    names = {g["id"]: g["name"] for g in api_list("groups")}
-                    value = references(value, names, targets.get(key, {}).get(field))
+                    names, _ = group_lookup()
+                    value = references(value, names, target.get(field))
                 entry[field] = value
         result.append(entry)
     return result
@@ -105,10 +117,12 @@ def verify_export(section, wanted, current):
             continue
         # Export supplies rule-N for unnamed rules. Only the API can confirm
         # an explicitly requested name that looks like this placeholder.
-        check_name = not network and any(
-            rule.get("name") == f"rule-{index}" for index, rule in enumerate(item[field] or [], 1)
+        # Explicit permission maps also require a fresh view of live grants.
+        check_rules = not network and any(
+            "authorized_groups" in rule or rule.get("name") == f"rule-{index}"
+            for index, rule in enumerate(item[field] or [], 1)
         )
-        if not check_name and matches(item[field], old.get(field), field):
+        if not check_rules and matches(item[field], old.get(field), field):
             continue
         parent = indexed(api_list(endpoint)).get(name)
         if parent is None:
@@ -118,7 +132,7 @@ def verify_export(section, wanted, current):
             fields = ("name", "groups", "description", "enabled", "address", "type")
         else:
             rows = parent["rules"]
-            fields = ("name", "sources", "destinations", "enabled", "description", "ports",
+            fields = ("name", "sources", "destinations", "authorized_groups", "enabled", "description", "ports",
                       "port_ranges", "action", "protocol", "bidirectional")
         actual[name] = dict(old)
         actual[name][field] = live_children(old.get(field) or [], rows, fields, item[field], field)

@@ -101,6 +101,25 @@ def references(values, names, wanted=()):
     return result
 
 
+def authorized_groups(rule, target, groups, counts):
+    """Use live grants, retaining IDs for ambiguous or explicitly requested groups."""
+    grants = rule.get("authorized_groups")
+    if grants is None:
+        return {}
+    if not isinstance(grants, dict):
+        raise Unsupported("Invalid authorized groups")
+    explicit = target.get("authorized_groups") or {}
+    mapped = {}
+    for gid, users in grants.items():
+        name = groups.get(gid)
+        if not name or counts[name] != 1 or name in groups or gid in explicit:
+            name = gid
+        if name in mapped:
+            raise Unsupported("Ambiguous authorized group")
+        mapped[name] = users or []
+    return mapped
+
+
 def router_aliases(peers, requested):
     # As in configure, a display name takes precedence over a hostname.
     ids = {peer["id"]: peer["id"] for peer in peers}
@@ -213,17 +232,8 @@ def read_sections(desired, get=fetch, all_networks=False):
         rules = wanted.get("rules") or []
         for index, rule in enumerate(policy["rules"]):
             target = rules[index] if index < len(rules) else {}
-            if rule.get("authorized_groups"):
-                auth_groups = rule["authorized_groups"]
-                mapped = {}
-                for gid, users in auth_groups.items():
-                    name = groups.get(gid)
-                    if group_counts[name] != 1 or name in groups or gid in (target.get("authorized_groups") or {}):
-                        name = gid
-                    mapped[name] = users or []
-                if len(mapped) != len(auth_groups):
-                    raise Unsupported("Ambiguous authorized group")
-                rule["authorized_groups"] = mapped
+            if "authorized_groups" in rule or "authorized_groups" in target:
+                rule["authorized_groups"] = authorized_groups(rule, target, groups, group_counts)
             for side in ("source", "destination"):
                 key = side + "_resource"
                 ref = rule.pop(side + "Resource", rule.get(key))

@@ -1,6 +1,6 @@
 # NetBird Ansible Toolkit command reference
 
-**0.0.5.8 beta** · [Installation and upgrades](../README.md#install-on-a-linux-controller) · [Contribution guide](../CONTRIBUTING.md)
+**0.0.6 beta** · [Installation and upgrades](../README.md#install-on-a-linux-controller) · [Contribution guide](../CONTRIBUTING.md)
 
 Use this guide from the Linux account that owns the configuration. Activate
 the Ansible controller environment first. Examples use synthetic names.
@@ -391,6 +391,12 @@ network, access control and DNS inputs. Sections without a supported destination
 stop planning. Services use domain identity even when their display names differ.
 
 The API planner resolves peer, policy and resource references on demand.
+For NetBird SSH rules, omit `authorized_groups` to leave grants unmanaged.
+An explicit map manages the complete set of grants, including removals.
+User order within a group is insignificant. Even with `--full`, the planner
+checks managed grants against the live API because export-generated names
+can collide with real rule names.
+
 Resolver domain order is insignificant. On an uninitialized account, matching
 agent-network defaults are accepted only if the API returns their values.
 A null response or HTTP 404 provides no defaults to compare. Omit
