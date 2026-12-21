@@ -90,6 +90,8 @@ class Controller(unittest.TestCase):
         def get(request, timeout):
             if request.full_url.endswith("/setup-keys"):
                 return Response(b'[{"name":"Sample","key":"never-print"}]')
+            if request.full_url.endswith("/agent-network/settings"):
+                return Response(b'{"created_at":"now","redact_pii":true,"proxy_address":"private"}')
             if request.full_url.endswith("/dns/settings"):
                 return Response(b'{}')
             return Response(b'[]')
@@ -100,3 +102,32 @@ class Controller(unittest.TestCase):
             doc = collect()
         self.assertTrue(doc["complete"])
         self.assertNotIn("never-print", json.dumps(doc))
+        self.assertEqual(doc["data"]["agent_network_settings"], {"created_at": "now", "redact_pii": True})
+
+    def test_agent_settings_dump_failures(self):
+        from urllib.error import HTTPError
+
+        class Response(io.BytesIO):
+            status = 200
+            headers = {}
+
+        def get(request, timeout):
+            if request.full_url.endswith("/agent-network/settings"):
+                if isinstance(reply, int):
+                    raise HTTPError(request.full_url, reply, "synthetic", {}, io.BytesIO())
+                return Response(reply)
+            return Response(b"{}" if request.full_url.endswith("/dns/settings") else b"[]")
+
+        with patch.object(auth, "current", auth.Credentials("https://example.test", "test")), \
+                patch("netbird_snapshot.build_opener") as client:
+            client.return_value.open.side_effect = get
+            for reply in (404, b"null", 403, b"[]"):
+                with self.subTest(reply=reply):
+                    doc = collect()
+                    if reply in (404, b"null"):
+                        self.assertTrue(doc["complete"])
+                        self.assertEqual(doc["data"]["agent_network_settings"], {})
+                    else:
+                        self.assertFalse(doc["complete"])
+                        self.assertEqual(doc["errors"][0]["endpoint"], "agent-network/settings")
+                        self.assertNotIn("agent_network_settings", doc["data"])

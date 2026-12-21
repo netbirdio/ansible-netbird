@@ -1,4 +1,4 @@
-# NetBird Ansible Toolkit 0.0.8 (beta)
+# NetBird Ansible Toolkit 0.8.2 (beta)
 
 This software is 100% vibecoded
 
@@ -19,6 +19,8 @@ for inventory, YAML plans and peer changes. Try it after installation from the c
 
 Use `--save-as NEW.json` in place of `--check` to create a separate simulation
 outside Git. Select the original file to roll back. Keep each dump private.
+For offline plans managing agent network settings, capture a new dump with
+0.8.2 or later. Earlier dumps omit this endpoint.
 
 The reference is in the source checkout. Start with the
 [offline practice workflow](docs/commands.md#practice-editing-and-restoring-yaml)
@@ -50,7 +52,7 @@ handoff. The toolkit is excluded from the installed collection archive.
     nb_dns --file examples/snapshot.json --trace app.example.test
 
 The installer copies only the program, license and README into
-`~/.local/share/nb-toolkit/releases/0.0.8` and links eight commands
+`~/.local/share/nb-toolkit/releases/0.8.2` and links eight commands
 in `~/.local/bin`. It refuses conflicting commands, including links to a
 development checkout. Inspect those links before moving them aside.
 Activate the same controller environment in new shells.

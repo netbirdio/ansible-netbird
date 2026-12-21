@@ -4,12 +4,9 @@ import sys
 from datetime import datetime, timezone
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import Request, build_opener
 
-
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, *args):
-        return None
+from netbird_live import AGENT_FIELDS, NoRedirect
 
 
 def collect(mode="full"):
@@ -28,12 +25,17 @@ def collect(mode="full"):
         try:
             with client.open(request, timeout=30) as response:
                 value = json.load(response)
+                if path == "agent-network/settings" and value is None:
+                    value = {}
                 if response.status == 200 and 'rel="next"' not in response.headers.get("Link", "") and isinstance(value, expected) and (
                     expected is dict or all(isinstance(item, dict) for item in value)
                 ):
                     return value
                 reason = "Unexpected response shape"
         except HTTPError as error:
+            error.close()
+            if path == "agent-network/settings" and error.code == 404:
+                return {}
             reason = f"HTTP {error.code}"
         except (OSError, URLError, ValueError) as error:
             reason = type(error).__name__
@@ -53,6 +55,14 @@ def collect(mode="full"):
             continue
         name = endpoint.replace("-", "_").replace("/", "_")
         data[name] = fetch(endpoint, dict if endpoint == "dns/settings" else list)
+
+    if mode == "full":
+        # Match the live planner's unconfigured state and omit bootstrap credentials.
+        settings = fetch("agent-network/settings", dict)
+        if settings is not None:
+            data["agent_network_settings"] = {
+                k: v for k, v in settings.items() if k == "created_at" or k in AGENT_FIELDS
+            }
 
     for network in data.get("networks") or []:
         identifier = network.get("id")

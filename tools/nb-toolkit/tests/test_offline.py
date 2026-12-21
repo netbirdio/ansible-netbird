@@ -141,3 +141,32 @@ class Offline(unittest.TestCase):
             desired["authorized_groups"]["Readers"] = users
             config.write_text(json.dumps({"netbird_policies": [dict(name="Web", rules=[desired])]}))
             self.assertEqual(json.loads(self.command("plan", "--json"))["pending"], pending)
+
+    def test_schema_version_requires_an_integer(self):
+        for version in (True, 1.0, "1"):
+            self.doc["schema_version"] = version
+            self.save()
+            for cmd in ("groups", "dns"):
+                with self.subTest(version=version, cmd=cmd), self.assertRaisesRegex(ValueError, "schema"):
+                    self.command(cmd)
+
+    def test_policy_ports_and_ranges(self):
+        rule = self.data["policies"][0]["rules"][0]
+        ranges = [{"start": 8000, "end": 8010}, {"start": 9000, "end": 9001}]
+        for ports, intervals, expected in [
+                ([], ranges, "8000-8010, 9000-9001"), (["443", 8443], [], "443, 8443"),
+                ([443], ranges[:1], "443, 8000-8010"), ([], [], "ANY")]:
+            rule.update(ports=ports, port_ranges=intervals)
+            self.save()
+            with self.subTest(expected=expected):
+                self.assertIn(expected, self.command("policies"))
+
+    def test_offline_agent_settings(self):
+        config = self.config / "agent_network.yml"
+        config.write_text(json.dumps({"netbird_an_settings": {"redact_pii": True}}))
+        with self.assertRaisesRegex(ValueError, "fresh dump"):
+            self.command("plan")
+        for actual in (True, False):
+            self.data["agent_network_settings"] = dict(created_at="now", redact_pii=actual)
+            self.save()
+            self.assertEqual(json.loads(self.command("plan", "--json"))["count"], int(not actual))

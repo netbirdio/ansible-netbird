@@ -1,6 +1,6 @@
 # NetBird Ansible Toolkit command reference
 
-**0.0.8 beta** · [Installation and upgrades](../README.md#install-on-a-linux-controller) · [Contribution guide](../CONTRIBUTING.md)
+**0.8.2 beta** · [Installation and upgrades](../README.md#install-on-a-linux-controller) · [Contribution guide](../CONTRIBUTING.md)
 
 Use this guide from the Linux account that owns the configuration. Activate
 the Ansible controller environment first. Examples use synthetic names.
@@ -134,7 +134,7 @@ for live changes.
 | `nb_peers` | IPv4 address, name, connected state, peer ID and groups. Use `--group NAME` to filter. |
 | `nb_peers --id=ID` or `nb_peers -a IP` | Inspect one peer as JSON by ID or unique IPv4 address. |
 | `nb_networks` | Three tables for networks, routers and resources. Match network names across tables and inspect router and resource enablement. |
-| `nb_policies` | One row per rule. ACTIVE requires both policy and rule enabled. Check ACTION, direction, protocol and ports. ANY means no listed port restriction. |
+| `nb_policies` | One row per rule. ACTIVE requires both policy and rule enabled. Check ACTION, direction, protocol and ports. Individual ports and ranges appear together, for example `443, 8000-8010`. ANY means no listed port restriction. |
 
 ## DNS
 
@@ -399,7 +399,11 @@ connectivity, server validation, or concurrent changes.
   with captured API data. Use a separate copy of YAML and a private
   XDG_STATE_HOME for edit and restore practice. Plans use no preview cache.
   Missing endpoints or sections that require a full export stop comparison.
-  Dumps omit certain secrets and agent network data.
+  For YAML managing agent network settings, capture a fresh dump with
+  version 0.8.2 or later. Older dumps lack this section. Full dumps include
+  only the creation timestamp and settings used by the planner. A denied
+  request or malformed response marks the dump incomplete. A 404 or null
+  response follows the live planner's unconfigured state.
 * Offline mode is per command. Omitting `--file` resumes normal behavior.
   There is no offline `apply`. YAML changes are reviewed as differences,
   and simulated peer changes are saved separately from YAML versions.

@@ -9,6 +9,7 @@ import tempfile
 from urllib.request import Request, build_opener
 
 from netbird_deploy import playbook
+from netbird_dns import policy_ports
 from netbird_live import NoRedirect, object_path, fetch, read_sections
 from netbird_snapshot import collect
 from netbird_store import outside_git
@@ -205,7 +206,7 @@ def inventory(args, offline=None):
     if cmd in ("peer", "set-peer"):
         return peer_command(args, offline)
     if cmd in ("dump", "audit"):
-        doc = offline.doc if offline else collect()
+        doc = offline.doc if offline else collect("full" if cmd == "dump" else "audit")
         if cmd == "dump":
             print(json.dumps(doc, indent=2, allow_nan=False))
         else:
@@ -236,7 +237,7 @@ def inventory(args, offline=None):
         rows = read_sections({"netbird_policies": []}, get=offline or fetch)["netbird_policies"]
         table("POLICY POLICY_ID RULE ACTIVE SOURCE DESTINATION PROTO PORTS DIR ACTION",
               [(p["name"], p["id"], r["name"], p["enabled"] and r["enabled"], names(r.get("sources")),
-                names(r.get("destinations")), r["protocol"], names(r.get("ports") or r.get("port_ranges")) or "ANY",
+                names(r.get("destinations")), r["protocol"], ", ".join(policy_ports(r)) or "ANY",
                 "<->" if r.get("bidirectional") else "->", r["action"]) for p in rows for r in p["rules"]])
     elif cmd == "networks":
         rows = read_sections({"netbird_networks": []}, get=offline or fetch, all_networks=True)["netbird_networks"]

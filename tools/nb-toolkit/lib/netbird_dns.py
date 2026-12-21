@@ -6,6 +6,12 @@ import sys
 from ipaddress import ip_address, ip_network
 
 
+def policy_ports(rule):
+    ports = [str(port) for port in rule.get("ports") or []]
+    ports.extend(f"{r['start']}-{r['end']}" for r in rule.get("port_ranges") or [])
+    return ports
+
+
 def qualify(label, domain):
     label = label.rstrip(".")
     domain = domain.rstrip(".")
@@ -98,8 +104,7 @@ def inventory(doc):
                     allowed.update(destinations)
                 if not allowed:
                     continue
-                ports = [str(port) for port in rule.get("ports") or []]
-                ports.extend(f"{r['start']}-{r['end']}" for r in rule.get("port_ranges") or [])
+                ports = policy_ports(rule)
                 yield dict(policy=policy["name"], rule=rule["name"], sources=sorted(allowed),
                            conditional=bool(policy.get("source_posture_checks")), protocol=rule.get("protocol"), ports=ports)
 
@@ -339,7 +344,10 @@ def display(args, collect=None):
                     doc = json.load(stream)
         except ValueError:
             raise ValueError("Missing or invalid NetBird snapshot") from None
-    if isinstance(doc, dict) and doc.get("simulated"):
+        version = doc.get("schema_version") if isinstance(doc, dict) else None
+        if type(version) is not int or version != 1:
+            raise ValueError("Expected snapshot schema version 1")
+    if doc.get("simulated"):
         print("Simulated snapshot", file=sys.stderr)
     if args.list:
         if not args.distribution:

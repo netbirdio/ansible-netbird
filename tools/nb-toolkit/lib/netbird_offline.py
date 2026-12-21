@@ -15,7 +15,8 @@ class Snapshot:
     def __init__(self, path):
         self.path = path
         self.doc = json.loads(path.read_bytes())
-        if (not isinstance(self.doc, dict) or self.doc.get("schema_version") != 1
+        version = self.doc.get("schema_version") if isinstance(self.doc, dict) else None
+        if (type(version) is not int or version != 1
                 or self.doc.get("complete") is not True or self.doc.get("errors") != []
                 or not isinstance(self.doc.get("data"), dict)):
             raise ValueError("Expected a complete schema 1 dump without errors")
@@ -35,6 +36,8 @@ class Snapshot:
             value = network.get(parts[2] + "_details")
         else:
             value = self.data.get(path.replace("/", "_").replace("-", "_"))
+        if path == "agent-network/settings" and "agent_network_settings" not in self.data:
+            raise ValueError("Missing agent-network/settings. Capture a fresh dump with nb-toolkit 0.8.2 or later")
         if path in ("dns/settings", "agent-network/settings"):
             valid = isinstance(value, dict)
         else:

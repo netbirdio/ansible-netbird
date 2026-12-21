@@ -62,6 +62,10 @@ def child_path(parent, obj, child):
     return object_path(parent, obj) + "/" + child
 
 
+AGENT_FIELDS = {"enable_log_collection", "enable_prompt_collection", "redact_pii",
+                "access_log_retention_days"}
+
+
 def agent_settings(wanted, get):
     try:
         settings = get("agent-network/settings")
@@ -75,9 +79,7 @@ def agent_settings(wanted, get):
     if not isinstance(settings, dict):
         raise Unsupported("Invalid agent-network settings")
     # The configure role only forwards these mutable fields, never bootstrap arguments.
-    allowed = {"enable_log_collection", "enable_prompt_collection", "redact_pii",
-               "access_log_retention_days"}
-    if not isinstance(wanted, dict) or wanted.keys() - allowed:
+    if not isinstance(wanted, dict) or wanted.keys() - AGENT_FIELDS:
         raise Unsupported("Unsupported agent-network settings for configure")
     if "created_at" not in settings and any(settings.get(k) != v for k, v in wanted.items()):
         raise Unsupported("Bootstrap agent-network settings separately with proxy_address or endpoint")
