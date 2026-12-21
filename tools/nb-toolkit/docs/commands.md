@@ -1,6 +1,6 @@
 # NetBird Ansible Toolkit command reference
 
-**0.0.6 beta** · [Installation and upgrades](../README.md#install-on-a-linux-controller) · [Contribution guide](../CONTRIBUTING.md)
+**0.0.6.1 beta** · [Installation and upgrades](../README.md#install-on-a-linux-controller) · [Contribution guide](../CONTRIBUTING.md)
 
 Use this guide from the Linux account that owns the configuration. Activate
 the Ansible controller environment first. Examples use synthetic names.
@@ -395,7 +395,10 @@ For NetBird SSH rules, omit `authorized_groups` to leave grants unmanaged.
 An explicit map manages the complete set of grants, including removals.
 User order within a group is insignificant. Even with `--full`, the planner
 checks managed grants against the live API because export-generated names
-can collide with real rule names.
+can collide with real rule names. If the rule count changes between reads
+or a rule matched by position has a different exported name, the planner
+stops. Wait for other edits to finish and rerun `nb-toolkit plan --full`.
+If it repeats, inspect the rule names and ordering before any apply.
 
 Resolver domain order is insignificant. On an uninitialized account, matching
 agent-network defaults are accepted only if the API returns their values.

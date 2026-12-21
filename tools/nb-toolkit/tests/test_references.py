@@ -50,7 +50,8 @@ class References(unittest.TestCase):
         actual = read_sections({key: wanted}, lambda path: copy.deepcopy(data[path]))
         self.assertEqual(actual[key], wanted)
         with patch("netbird_delta.api_list", side_effect=data.__getitem__):
-            exported = verify_export(key, wanted, [dict(name="Office", rules=[])])
+            old = [dict(name="Office", rules=[dict(name="Allow", sources=["Team"], destinations=["Team"])])]
+            exported = verify_export(key, wanted, old)
         self.assertEqual(exported, wanted)
 
     def test_export_placeholder_requires_live_name(self):
@@ -95,6 +96,40 @@ class References(unittest.TestCase):
                 actual = live_children(exported, rows, ["name"], section="rules")
                 self.assertEqual(actual, expected)
 
+    def test_reject_moved_positional_rules(self):
+        resource = dict(name="Site", type="host")
+        for name in (None, "", "SSH"):
+            with self.subTest(name=name):
+                rule = dict(destination_resource=resource)
+                if name is not None:
+                    rule["name"] = name
+                desired = [dict(name="Office", rules=[rule, dict(name="Other"), rule])]
+                exported = [dict(name="Office", rules=[
+                    dict(name="Other"), dict(rule, name=name if name is not None else "rule-2"),
+                    dict(rule, name=name if name is not None else "rule-3")])]
+                live = copy.deepcopy(desired)
+                for row in live[0]["rules"]:
+                    if "destination_resource" in row:
+                        del row["destination_resource"]
+                        row["destinationResource"] = dict(id="r", type="host")
+                with patch("netbird_delta.api_list", return_value=live), \
+                        self.assertRaisesRegex(ValueError, "rerun nb-toolkit plan"):
+                    verify_export("netbird_policies", desired, exported)
+
+    def test_rule_count_changes_require_new_export(self):
+        for old, new in (([], [{}]), ([{"name": "rule-1"}], [])):
+            with self.assertRaisesRegex(ValueError, "rerun nb-toolkit plan --full"):
+                live_children(old, new, ["name"], section="rules")
+
+    def test_stable_positional_rules_preserve_resources(self):
+        old = [dict(name="rule-1", source_resource=dict(name="Gateway", type="peer")),
+               dict(name="SSH", destination_resource=dict(name="Site", type="host")),
+               dict(name="SSH", destination_resource=dict(name="Other", type="host"))]
+        rows = [{}, dict(name="SSH"), dict(name="SSH")]
+        expected = copy.deepcopy(old)
+        del expected[0]["name"]
+        self.assertEqual(live_children(old, rows, ["name"], section="rules"), expected)
+
     def test_unique_rule_names_survive_reordering(self):
         exported = [dict(name="First", enabled=True), dict(name="Last", enabled=False)]
         rows = [dict(name="Last"), dict(name="First")]
@@ -105,7 +140,7 @@ class References(unittest.TestCase):
         desired = [dict(name="Office", rules=[dict(sources=["g"]), dict(sources=["Team"])])]
         rows = [dict(name="First", sources=["g"]), dict(sources=["g"])]
         data = dict(groups=GROUPS, policies=[dict(name="Office", rules=rows)])
-        old = [dict(name="Office", rules=[dict(name="First"), dict(name="Second")])]
+        old = [dict(name="Office", rules=[dict(name="First"), dict(name="rule-2")])]
         live = read_sections({key: desired}, lambda path: copy.deepcopy(data[path]))[key]
         with patch("netbird_delta.api_list", side_effect=data.__getitem__):
             exported = verify_export(key, desired, old)

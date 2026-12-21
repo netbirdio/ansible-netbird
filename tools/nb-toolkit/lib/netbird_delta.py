@@ -19,8 +19,12 @@ def live_children(exported, rows, fields, wanted=(), section=None):
     targets = dict(enumerate(wanted)) if positional else indexed(wanted, section)
     if positional:
         # Export invents rule-N for unnamed rules, which can collide with real names.
+        if len(rows) != len(exported):
+            raise ValueError("Rule count changed since export; rerun nb-toolkit plan --full")
         counts = Counter(rule.get("name") for rule in exported)
-        previous = {r["name"]: r for r in exported if r.get("name") and counts[r["name"]] == 1}
+        live_counts = Counter(rule.get("name") for rule in rows)
+        previous = {r["name"]: r for r in exported if r.get("name")
+                    and counts[r["name"]] == live_counts[r["name"]] == 1}
     else:
         previous = indexed(exported, section)
 
@@ -37,9 +41,11 @@ def live_children(exported, rows, fields, wanted=(), section=None):
         elif row.get("name") in previous:
             entry = dict(previous[row["name"]])
         else:
-            candidate = exported[index] if index < len(exported) else {}
+            candidate = exported[index]
             expected = row.get("name", f"rule-{index + 1}")
-            entry = dict(candidate) if candidate.get("name", expected) == expected else {}
+            if candidate.get("name") != expected:
+                raise ValueError(f"Rule at position {index + 1} changed since export; rerun nb-toolkit plan --full")
+            entry = dict(candidate)
             entry.pop("name", None)
         target = targets.get(key, {})
         for field in fields:
