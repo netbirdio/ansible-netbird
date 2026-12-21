@@ -37,6 +37,9 @@ def matches(wanted, current, field=None):
 def identity(item, section=None):
     if not isinstance(item, dict):
         raise ValueError("expected a resource mapping")
+    if section == "resources":
+        name = (item.get("name") or "").strip()
+        return ("name", name) if name else ("address", item.get("address"))
     if section in ("netbird_services", "netbird_service_domains"):
         if not item.get("domain"):
             raise ValueError(f"{section}: missing domain")

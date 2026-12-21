@@ -11,18 +11,19 @@ def api_list(endpoint):
     return fetch(endpoint)
 
 
-def live_children(exported, rows, fields, wanted=()):
-    targets = indexed(wanted)
-    previous = indexed(exported)
+def live_children(exported, rows, fields, wanted=(), section=None):
+    targets = indexed(wanted, section)
+    previous = indexed(exported, section)
     result = []
     for row in rows:
-        entry = dict(previous.get(identity(row), {}))
+        key = identity(row, section)
+        entry = dict(previous.get(key, {}))
         for field in fields:
             if field in row:
                 value = row[field]
                 if field in ("sources", "destinations", "groups") and isinstance(value, list):
                     names = {g["id"]: g["name"] for g in api_list("groups")}
-                    value = references(value, names, targets.get(identity(row), {}).get(field))
+                    value = references(value, names, targets.get(key, {}).get(field))
                 entry[field] = value
         result.append(entry)
     return result
@@ -96,5 +97,5 @@ def verify_export(section, wanted, current):
             fields = ("name", "sources", "destinations", "enabled", "description", "ports",
                       "port_ranges", "action", "protocol", "bidirectional")
         actual[name] = dict(old)
-        actual[name][field] = live_children(old.get(field) or [], rows, fields, item[field])
+        actual[name][field] = live_children(old.get(field) or [], rows, fields, item[field], field)
     return list(actual.values())

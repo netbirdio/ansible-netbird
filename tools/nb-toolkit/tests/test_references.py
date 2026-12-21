@@ -69,6 +69,18 @@ class References(unittest.TestCase):
             self.assertEqual(verify_export(key, desired[key], [dict(name="Zone", distribution_groups=["Team"])]),
                              desired[key])
 
+    def test_unnamed_resources_use_address_in_api_and_export(self):
+        key = "netbird_networks"
+        rows = [dict(address="192.0.2.1", groups=["g"]), dict(address="192.0.2.2", groups=["h"])]
+        desired = [dict(name="Site", resources=[rows[0], dict(rows[1], groups=["Other"])])]
+        data = {"groups": GROUPS, "networks": [dict(name="Site", id="n")],
+                "networks/n/routers": [], "networks/n/resources": list(reversed(rows))}
+        live = read_sections({key: desired}, lambda path: copy.deepcopy(data[path]))[key]
+        with patch("netbird_delta.api_list", side_effect=data.__getitem__):
+            exported = verify_export(key, desired, [dict(name="Site", resources=[])])
+        for actual in (live, exported):
+            self.assertFalse(difference(key, desired, actual)[1])
+
     def test_router_aliases(self):
         key = "netbird_networks"
         peers = [dict(id="p", name="Gateway", hostname="gateway-host")]

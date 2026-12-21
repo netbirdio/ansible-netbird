@@ -4,6 +4,7 @@ from collections import Counter
 from functools import lru_cache
 from urllib.error import HTTPError
 import netbird_auth as auth
+from netbird_compare import identity, indexed
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -250,12 +251,13 @@ def read_sections(desired, get=fetch, all_networks=False):
             if explicit and any(r.get("peer") and r["peer"] not in explicit for r in network["routers"]):
                 aliases = router_aliases(peers(), explicit)
             peer_groups = [g for r in wanted_network.get("routers", []) for g in r.get("peer_groups") or []]
-            resources = {r["name"]: r for r in wanted_network.get("resources", [])}
+            resources = indexed(wanted_network.get("resources") or [], "resources")
             for router in network["routers"]:
                 peer = router.get("peer")
                 if peer in aliases:
                     router["peer"] = aliases[peer]
                 router["peer_groups"] = resolve(router.get("peer_groups"), peer_groups)
             for resource in network["resources"]:
-                resource["groups"] = resolve(resource["groups"], resources.get(resource.get("name"), {}).get("groups"))
+                target = resources.get(identity(resource, "resources"), {})
+                resource["groups"] = resolve(resource["groups"], target.get("groups"))
     return current
