@@ -44,3 +44,11 @@ For collection changes, use the upstream test environment and run
 `ansible-test units --docker default` from the collection root where available.
 Report exactly which checks ran. A successful preview or unit test does not
 verify a live deployment.
+
+## Toolkit versioning
+
+A major fix increments the third component. Each minor fix increments the
+fourth component from 1 through 9. Ten minor fixes carry into the third
+component. Omit a zero fourth component. For example, the next minor fix
+after `0.0.5.9` produces `0.0.6`. A major fix on `0.0.5.5` produces `0.0.6.5`.
+This convention applies only to the optional toolkit.
