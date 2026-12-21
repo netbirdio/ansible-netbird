@@ -1,4 +1,4 @@
-# NetBird Ansible Toolkit 0.0.7 (beta)
+# NetBird Ansible Toolkit 0.0.8 (beta)
 
 This software is 100% vibecoded
 
@@ -11,6 +11,14 @@ need validation on a disposable instance before production use.
 **[Full command reference](docs/commands.md)** · [Bulk peers](docs/commands.md#bulk-peers) · [DNS options](docs/commands.md#dns) ·
 [Editing and batches](docs/commands.md#edit) · [History and recovery](docs/commands.md#history-restore-and-recover) ·
 [Automation and exit codes](docs/commands.md#automation-and-exit-status)
+
+[Offline simulation](docs/commands.md#offline-simulation) uses a saved JSON dump
+for inventory, YAML plans and peer changes. Try it after installation from the checkout.
+
+    nb_peers --file examples/snapshot.json --group Readers set --addresses=192.0.2.2..8 --check
+
+Use `--save-as NEW.json` in place of `--check` to create a separate simulation
+outside Git. Select the original file to roll back. Keep each dump private.
 
 The reference is in the source checkout. Start with the
 [offline practice workflow](docs/commands.md#practice-editing-and-restoring-yaml)
@@ -42,7 +50,7 @@ handoff. The toolkit is excluded from the installed collection archive.
     nb_dns --file examples/snapshot.json --trace app.example.test
 
 The installer copies only the program, license and README into
-`~/.local/share/nb-toolkit/releases/0.0.7` and links eight commands
+`~/.local/share/nb-toolkit/releases/0.0.8` and links eight commands
 in `~/.local/bin`. It refuses conflicting commands, including links to a
 development checkout. Inspect those links before moving them aside.
 Activate the same controller environment in new shells.

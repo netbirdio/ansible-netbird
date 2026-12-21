@@ -4,17 +4,26 @@
   "complete": true,
   "errors": [],
   "data": {
-    "groups": [{"id": "group-a", "name": "Readers"}, {"id": "group-b", "name": "Services"}],
+    "accounts": [{"id": "demo", "settings": {"network_range": "192.0.2.0/24"}}],
+    "users": [], "setup_keys": [], "networks": [], "routes": [], "posture_checks": [],
+    "dns_settings": {"disabled_management_groups": []},
+    "dns_nameservers": [], "reverse_proxies_services": [],
+    "groups": [
+      {"id": "group-a", "name": "Readers", "peers": [{"id": "client", "name": "client"}], "resources": []},
+      {"id": "group-b", "name": "Services", "peers": [{"id": "server", "name": "server"}], "resources": []}
+    ],
     "peers": [
-      {"id": "client", "name": "client", "ip": "192.0.2.1", "groups": ["group-a"], "connected": true},
-      {"id": "server", "name": "server", "ip": "192.0.2.2", "groups": ["group-b"], "connected": true}
+      {"id": "client", "name": "client", "ip": "192.0.2.1", "groups": ["group-a"], "connected": true,
+       "ssh_enabled": false, "login_expiration_enabled": true, "inactivity_expiration_enabled": false},
+      {"id": "server", "name": "server", "ip": "192.0.2.2", "groups": ["group-b"], "connected": true,
+       "ssh_enabled": false, "login_expiration_enabled": true, "inactivity_expiration_enabled": false}
     ],
     "dns_zones": [{
-      "domain": "example.test", "enabled": true, "distribution_groups": ["group-a"],
+      "name": "Example", "id": "zone", "domain": "example.test", "enabled": true, "distribution_groups": ["group-a"],
       "records": [{"name": "app", "type": "A", "content": "192.0.2.2", "ttl": 60}]
     }],
     "policies": [{
-      "name": "Web", "enabled": true,
+      "id": "web", "name": "Web", "enabled": true,
       "rules": [{"name": "HTTPS", "enabled": true, "action": "accept", "protocol": "tcp",
                  "sources": ["group-a"], "destinations": ["group-b"], "ports": ["443"]}]
     }]

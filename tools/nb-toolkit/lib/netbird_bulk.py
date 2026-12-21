@@ -3,13 +3,13 @@ from ipaddress import IPv4Address, IPv4Network
 import json
 
 import netbird_auth as auth
-from netbird_inventory import (GROUP_WARNING, group_body, object_request, peer_body,
+from netbird_inventory import (GROUP_WARNING, check_membership, desired_peer, group_body, object_request, peer_body,
                                read_group, selected_ids)
 from netbird_live import fetch
 
 
-def account():
-    accounts = fetch("accounts")
+def account(offline=None):
+    accounts = (offline or fetch)("accounts")
     if len(accounts) != 1 or not accounts[0].get("id"):
         raise ValueError("Expected one identifiable NetBird account")
     return accounts[0]
@@ -49,10 +49,14 @@ def allocate(spec, network, peers, selected):
     return result, dict(capacity=capacity, remaining=available - len(result))
 
 
-def plan(args):
-    source = account()
-    members = selected_ids(args)
-    peers = fetch("peers")
+def plan(args, offline=None):
+    source = account(offline)
+    if offline and args.id:
+        check_membership(args, args.id, offline)
+        members = {args.id}
+    else:
+        members = selected_ids(args, offline)
+    peers = (offline or fetch)("peers")
     selected = sorted((p for p in peers if p["id"] in members),
                       key=lambda p: (IPv4Address(p["ip"]), p["id"]))
     if not members or len(selected) != len(members) or len({p["id"] for p in peers}) != len(peers):
@@ -65,25 +69,30 @@ def plan(args):
     for peer in selected:
         pid = peer["id"]
         before = peer_body(peer)
-        after = dict(before, ip=addresses.get(pid, before["ip"]))
+        if offline and args.id:
+            after, _ = desired_peer(args, peer, offline)
+            if args.ip:
+                bounds(args.ip + ".." + args.ip, source.get("settings", {}).get("network_range"))
+        else:
+            after = dict(before, ip=addresses.get(pid, before["ip"]))
         if args.login_expiration is not None:
             after["login_expiration_enabled"] = args.login_expiration == "true"
         if before != after:
             steps.append(dict(kind="peers", id=pid, before=before, after=after))
     if args.group:
-        gid, before = read_group(args.group)
+        gid, before = read_group(args.group, offline)
         additions = members.difference(before["peers"])
         if additions:
             after = dict(before, peers=sorted(before["peers"] + list(additions)))
             steps.append(dict(kind="groups", id=gid, before=before, after=after))
     kept = {p["id"]: p["ip"] for p in selected if args.addresses and p["id"] not in addresses}
-    return dict(url=auth.current.url, account=source["id"], selected=sorted(members),
+    return dict(url=str(offline.path) if offline else auth.current.url, account=source["id"], selected=sorted(members),
                 kept=kept, allocation=allocation, steps=steps)
 
 
-def show(batch):
-    print("Live account", batch["account"], "on", batch["url"])
-    print("Selected peers:", len(batch["selected"]), "API writes:", len(batch["steps"]))
+def show(batch, offline=False):
+    print("Snapshot account" if offline else "Live account", batch["account"], "on", batch["url"])
+    print("Selected peers:", len(batch["selected"]), "Simulated changes:" if offline else "API writes:", len(batch["steps"]))
     if batch["allocation"]:
         stats = batch["allocation"]
         print("Range size:", stats["capacity"], "Already in range:", len(batch["kept"]),
@@ -94,7 +103,8 @@ def show(batch):
         old, new = step["before"], step["after"]
         print(step["kind"], step["id"], old["name"])
         if step["kind"] == "groups":
-            print(GROUP_WARNING)
+            if not offline:
+                print(GROUP_WARNING)
             for pid in sorted(set(old["peers"]) ^ set(new["peers"])):
                 print("  Add" if pid in new["peers"] else "  Remove", pid)
         else:

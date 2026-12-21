@@ -1,6 +1,6 @@
 # NetBird Ansible Toolkit command reference
 
-**0.0.7 beta** · [Installation and upgrades](../README.md#install-on-a-linux-controller) · [Contribution guide](../CONTRIBUTING.md)
+**0.0.8 beta** · [Installation and upgrades](../README.md#install-on-a-linux-controller) · [Contribution guide](../CONTRIBUTING.md)
 
 Use this guide from the Linux account that owns the configuration. Activate
 the Ansible controller environment first. Examples use synthetic names.
@@ -13,14 +13,14 @@ lines mean optional arguments. A vertical bar separates alternatives.
 |---|---|---|
 | [Check the controller](#controller-checks) | `doctor`, `--version`, `--help` | Offline unless you request `--online` |
 | [Authenticate](#login-and-logout) | `login`, `logout` | Local Vault or session changes, login checks group access |
-| [Inspect inventory](#inventory) | `groups`, `peers`, `peer`, `networks`, `policies` | Live reads |
+| [Inspect inventory](#inventory) | `groups`, `peers`, `peer`, `networks`, `policies` | Live reads or [offline simulation](#offline-simulation) |
 | [Investigate names and permissions](#dns) | `dns` | Live reads or offline with `--file` |
 | [Review or capture live state](#audit-dump-and-export) | `audit`, `dump`, `export` | Live reads, export writes local YAML |
 | [Edit desired state](#edit) | `edit` | Writes local YAML and creates a version on change |
 | [Review changes](#plan) | `plan` | Reads managed state, can use or update the local cache |
 | [Deploy changes](#apply) | `apply` | **Can change live NetBird** after approval |
 | [Inspect or recover versions](#history-restore-and-recover) | `history`, `restore`, `recover` | `--write` and recovery can replace files. `--live` reverses bulk API writes |
-| [Bulk peer changes](#bulk-peers) | `nb_peers --group NAME set` | Live API, use `--check` for preview |
+| [Bulk peer changes](#bulk-peers) | `nb_peers --group NAME set` | Live API or [offline simulation](#offline-simulation), use `--check` for preview |
 | [Change a peer directly](#set-peer) | `nb_peers --id=ID set` | **Can change a live peer** outside YAML management |
 | [Automate checks](#automation-and-exit-status) | Global options and JSON output | Includes exit codes and limits |
 
@@ -358,10 +358,56 @@ back to 60. The managed file still contains 120. In batch files, use the
 keys `kind`, `name`, `parent`, `set`, `match`, `from_zone` and `remove`.
 Use a YAML boolean for `remove`.
 
+## Offline simulation
+
+Use a private, complete schema 1 JSON dump. The following commands run from the
+toolkit checkout with the synthetic example. They never log in, call NetBird,
+run Ansible or write deployment history. Keep real dumps and their derivatives
+outside Git. They can contain identities, addresses and private policy data.
+
+```bash
+(
+  set -eu
+  umask 077
+  lab=$(mktemp -d)
+  echo "$lab"
+  source_file=examples/snapshot.json
+  nb_groups --file "$source_file"
+  nb_peers --file "$source_file" --group Readers
+  nb_peers --file "$source_file" --group Readers set --addresses=192.0.2.2..8 --check
+  nb_peers --file "$source_file" --group Readers set --addresses=192.0.2.2..8 --save-as "$lab/next.json"
+  nb_peers --file "$lab/next.json" --id client
+  nb_peers --file "$source_file" --id client
+)
+```
+
+The server occupies .2, so the simulated client moves from .1 to .3.
+To roll back, read the previous file again. Each step takes one input and
+can create one new private JSON file. Existing files are never replaced.
+Saved copies carry `simulated: true` and retain the original capture time.
+They model peer IP, name, login expiration and group additions. They leave
+DNS records, routes, connection flags and other captured data unchanged.
+Recheck explicit references after an IP change. A simulation cannot verify
+connectivity, server validation, or concurrent changes.
+
+* Place `--file PATH` before `set`. Use either `--check` for a preview
+  or `--save-as NEW.json` to keep the result. Single ID settings, filters,
+  exclusions and bulk allocation use the existing peer rules.
+* `groups`, `peers`, `peer`, `networks`, `policies`, `audit` and `dns`
+  accept `--file PATH`. DNS retains its partial snapshot reporting.
+* `nb-toolkit plan --file PATH [--json]` compares local managed YAML
+  with captured API data. Use a separate copy of YAML and a private
+  XDG_STATE_HOME for edit and restore practice. Plans use no preview cache.
+  Missing endpoints or sections that require a full export stop comparison.
+  Dumps omit certain secrets and agent network data.
+* Offline mode is per command. Omitting `--file` resumes normal behavior.
+  There is no offline `apply`. YAML changes are reviewed as differences,
+  and simulated peer changes are saved separately from YAML versions.
+
 ## Plan
 
 ```text
-nb-toolkit plan [--fresh | --full] [--json]
+nb-toolkit plan [--fresh | --full | --file PATH] [--json]
 ```
 
 | Invocation | When to use it |
@@ -376,7 +422,7 @@ sections trigger export fallback. A full plan still compares the managed
 sections. It does not turn on strict deletion. Empty ordinary lists manage
 nothing. An empty DNS disabled-management group selection can clear that setting.
 
-JSON schema 1 includes `source` (api or export), `target`, `config_sha256`,
+JSON schema 1 includes `source` (api, export or snapshot), `target`, `config_sha256`,
 `cached`, `age_seconds`, `pending`, `count` and `changes`. Each change has
 `file`, `section`, `action`, `name`, `before` and `desired`. Redaction does
 not make this output safe to publish. The count is a change count, not the

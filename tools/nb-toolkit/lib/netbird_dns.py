@@ -339,6 +339,8 @@ def display(args, collect=None):
                     doc = json.load(stream)
         except ValueError:
             raise ValueError("Missing or invalid NetBird snapshot") from None
+    if isinstance(doc, dict) and doc.get("simulated"):
+        print("Simulated snapshot", file=sys.stderr)
     if args.list:
         if not args.distribution:
             return show_access(doc, args)

@@ -108,14 +108,19 @@ def include_policy_dependencies(wanted, delta):
     return included
 
 
-def plan(store, snapshot, full=False):
+def plan(store, snapshot, full=False, *, offline=None):
     wanted, paths = sections(snapshot)
     if not wanted:
         raise ValueError("No managed configuration")
     unknown = wanted.keys() - DESTINATIONS.keys()
     if unknown:
         raise ValueError("No configure destination for " + ", ".join(sorted(unknown)))
-    source, live = observe(store, wanted, full)
+    if offline is None:
+        source, live = observe(store, wanted, full)
+        target = auth.current.url
+    else:
+        source, live = "snapshot", read_sections(wanted, get=offline)
+        target = str(offline.path)
     delta = {p: {} for p in ("settings.yml", "networks.yml", "access_control/groups.yml", "dns/settings.yml")}
     changes = []
     for key, value in wanted.items():
@@ -136,7 +141,7 @@ def plan(store, snapshot, full=False):
             changes.append(dict(section=key, file=paths[key], action=action, name=name,
                                 before=before, desired=after))
     dependencies = include_policy_dependencies(wanted, delta)
-    return dict(schema=1, source=source, target=auth.current.url, dependencies=dependencies,
+    return dict(schema=1, source=source, target=target, dependencies=dependencies,
                 config_sha256=digest(encode(snapshot)), pending=bool(changes),
                 count=len(changes), changes=changes), delta, live
 
@@ -193,7 +198,7 @@ def show(result):
         before, after = change["before"], change["desired"]
         if isinstance(before, dict) and isinstance(after, dict) and change["action"] == "update":
             before = {k: before.get(k) for k in after if k != "state"}
-        print("  live", json.dumps(before))
+        print("  snapshot" if result["source"] == "snapshot" else "  live", json.dumps(before))
         print("  desired", json.dumps(after))
     for dep in result.get("dependencies", []):
         print("Unchanged dependency", dep["section"], json.dumps(dep["name"]))

@@ -73,8 +73,8 @@ def object_request(kind, identifier, body=None):
         return result
 
 
-def unique_id(kind, field, value):
-    matches = [item["id"] for item in fetch(kind) if item[field] == value]
+def unique_id(kind, field, value, offline=None):
+    matches = [item["id"] for item in (offline or fetch)(kind) if item[field] == value]
     if len(matches) != 1:
         raise ValueError(f"Expected exactly one match in {kind} for {field}={value}")
     return matches[0]
@@ -84,8 +84,8 @@ GROUP_WARNING = ("Group writes replace the full membership and resources. "
                  "Pause other writers until verification finishes.")
 
 
-def group_body(identifier):
-    group = object_request("groups", identifier)
+def group_body(identifier, offline=None):
+    group = offline.one("groups", identifier) if offline else object_request("groups", identifier)
     body = {"name": group["name"]}
     for key in ("peers", "resources"):
         items = group.get(key) or []
@@ -100,35 +100,35 @@ def group_body(identifier):
     return body
 
 
-def read_group(name):
-    gid = unique_id("groups", "name", name)
-    group = group_body(gid)
+def read_group(name, offline=None):
+    gid = unique_id("groups", "name", name, offline)
+    group = group_body(gid, offline)
     if group["name"] != name:
         raise ValueError("Group changed")
     return gid, group
 
 
-def selected_ids(args):
-    members = set(read_group(args.filter_group)[1]["peers"])
+def selected_ids(args, offline=None):
+    members = set(read_group(args.filter_group, offline)[1]["peers"])
     if args.exclude:
-        members.difference_update(read_group(args.exclude)[1]["peers"])
+        members.difference_update(read_group(args.exclude, offline)[1]["peers"])
     return members
 
 
-def check_membership(args, identifier):
+def check_membership(args, identifier, offline=None):
     name = getattr(args, "filter_group", None)
-    if name and identifier not in selected_ids(args):
+    if name and identifier not in selected_ids(args, offline):
         raise ValueError("Peer does not match group filter")
 
 
-def peer_command(args):
+def peer_command(args, offline=None):
     address = getattr(args, "a", None)
-    identifier = unique_id("peers", "ip", str(IPv4Address(address))) if address else args.id
-    check_membership(args, identifier)
-    current = object_request("peers", identifier)
+    identifier = unique_id("peers", "ip", str(IPv4Address(address)), offline) if address else args.id
+    check_membership(args, identifier, offline)
+    current = offline.one("peers", identifier) if offline else object_request("peers", identifier)
     if address and current["ip"] != address:
         raise ValueError("Peer address changed")
-    if args.command == "set-peer":
+    if args.command == "set-peer" and offline is None:
         current = update_peer(args, current)
     print(json.dumps(current, indent=2))
     return 0
@@ -139,7 +139,7 @@ def peer_body(current):
     return {key: current[key] for key in keys}
 
 
-def update_peer(args, current):
+def desired_peer(args, current, offline=None):
     body = peer_body(current)
     if args.ip is not None:
         body["ip"] = str(IPv4Address(args.ip))
@@ -150,9 +150,14 @@ def update_peer(args, current):
     changes = [key for key in body if current[key] != body[key]]
     unique = {"ip", "name"}.intersection(changes)
     if unique and any(p["id"] != args.id and any(p[k] == body[k] for k in unique)
-                      for p in fetch("peers")):
+                      for p in (offline or fetch)("peers")):
         raise ValueError("Peer name or IP already in use")
 
+    return body, changes
+
+
+def update_peer(args, current):
+    body, changes = desired_peer(args, current)
     group = getattr(args, "group", None)
     add = False
     if group:
@@ -195,12 +200,12 @@ def update_peer(args, current):
     return current
 
 
-def inventory(args):
+def inventory(args, offline=None):
     cmd = args.command
     if cmd in ("peer", "set-peer"):
-        return peer_command(args)
+        return peer_command(args, offline)
     if cmd in ("dump", "audit"):
-        doc = collect()
+        doc = offline.doc if offline else collect()
         if cmd == "dump":
             print(json.dumps(doc, indent=2, allow_nan=False))
         else:
@@ -218,23 +223,23 @@ def inventory(args):
         return playbook("export_netbird_config", {"export_dir": str(folder)},
                         root / (folder.name + ".log"))
     if cmd == "peers":
-        members = selected_ids(args) if args.filter_group else None
+        members = selected_ids(args, offline) if args.filter_group else None
         table("IP_ADDRESS PEER_NAME CONNECTED PEER_ID GROUPS",
               [(p["ip"], p["name"], p["connected"], p["id"], names(p.get("groups")))
-               for p in sorted(fetch(cmd), key=lambda p: IPv4Address(p["ip"])) if members is None or p["id"] in members])
+               for p in sorted((offline or fetch)(cmd), key=lambda p: IPv4Address(p["ip"])) if members is None or p["id"] in members])
     elif cmd == "groups":
         table("GROUP_NAME GROUP_ID PEERS RESOURCES MEMBERS",
               [(g["name"], g["id"], g.get("peers_count", len(g.get("peers") or [])),
                 g.get("resources_count", len(g.get("resources") or [])), names(g.get("peers")))
-               for g in fetch(cmd)])
+               for g in (offline or fetch)(cmd)])
     elif cmd == "policies":
-        rows = read_sections({"netbird_policies": []})["netbird_policies"]
+        rows = read_sections({"netbird_policies": []}, get=offline or fetch)["netbird_policies"]
         table("POLICY POLICY_ID RULE ACTIVE SOURCE DESTINATION PROTO PORTS DIR ACTION",
               [(p["name"], p["id"], r["name"], p["enabled"] and r["enabled"], names(r.get("sources")),
                 names(r.get("destinations")), r["protocol"], names(r.get("ports") or r.get("port_ranges")) or "ANY",
                 "<->" if r.get("bidirectional") else "->", r["action"]) for p in rows for r in p["rules"]])
     elif cmd == "networks":
-        rows = read_sections({"netbird_networks": []}, all_networks=True)["netbird_networks"]
+        rows = read_sections({"netbird_networks": []}, get=offline or fetch, all_networks=True)["netbird_networks"]
         table("NETWORK NETWORK_ID ROUTERS RESOURCES",
               [(n["name"], n["id"], len(n["routers"]), len(n["resources"])) for n in rows])
         table("NETWORK ROUTER_ID ENABLED MASQUERADE METRIC PEER PEER_GROUPS",

@@ -18,7 +18,7 @@ from netbird_store import Store, files, parse
 def arguments(argv):
     from netbird_dns import add_options
     parser = argparse.ArgumentParser(prog="nb-toolkit", allow_abbrev=False)
-    parser.add_argument("--version", action="version", version="nb-toolkit 0.0.7")
+    parser.add_argument("--version", action="version", version="nb-toolkit 0.0.8")
     parser.add_argument("--non-interactive", action="store_true", help="never prompt")
     parser.add_argument("--vault-password-file", type=Path, help="private file outside Git")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -32,6 +32,10 @@ def arguments(argv):
     doctor = commands.add_parser("doctor", help="check controller and local paths")
     doctor.add_argument("--online", action="store_true", help="also check API group access")
     peers = commands.add_parser("peers", help="list, inspect or change peers", allow_abbrev=False)
+    def offline(command):
+        command.add_argument("--file", type=Path, help="read a complete offline JSON dump")
+
+    offline(peers)
     peers.add_argument("--group", dest="filter_group", action="append", metavar="GROUP", help="filter by membership")
     peers.add_argument("--exclude", action="append", metavar="GROUP", help="exclude members of this group")
     selector = peers.add_mutually_exclusive_group()
@@ -41,23 +45,30 @@ def arguments(argv):
         "set", allow_abbrev=False, help="change one ID or selected group members")
     peer_set.add_argument("--address", dest="ip", metavar="IP", help="set IPv4 address")
     peer_set.add_argument("--addresses", metavar="START..END", help="allocate IPv4 addresses to group members")
-    peer_set.add_argument("--check", action="store_true", help="preview without writing")
+    output = peer_set.add_mutually_exclusive_group()
+    output.add_argument("--check", action="store_true", help="preview without writing")
+    output.add_argument("--save-as", type=Path, help="save a new simulated JSON dump (requires --file)")
     peer_set.add_argument("--rename", dest="name", metavar="NAME")
     peer_set.add_argument("--group", action="append", help="add to an existing group by exact name")
     peer_set.add_argument("--login-expiration", choices=["true", "false"])
     for name in ("groups", "networks", "policies"):
-        commands.add_parser(name, help="list " + name)
+        offline(commands.add_parser(name, help="list " + name))
     add_options(commands.add_parser("dns", help="inspect DNS and access paths"))
     for name, help_text in dict(audit="review access and account settings",
                                 dump="emit a JSON snapshot", export="save a full YAML export").items():
-        commands.add_parser(name, help=help_text)
-    commands.add_parser("peer").add_argument("id")
+        command = commands.add_parser(name, help=help_text)
+        if name == "audit":
+            offline(command)
+    inspect = commands.add_parser("peer")
+    offline(inspect)
+    inspect.add_argument("id")
     peer = commands.add_parser("set-peer", help="change peer IP and optional name")
     peer.add_argument("id")
     peer.add_argument("ip")
     peer.add_argument("name", nargs="?")
     plan = commands.add_parser("plan", help="preview managed changes")
     mode = plan.add_mutually_exclusive_group()
+    mode.add_argument("--file", type=Path, help="compare YAML against an offline JSON dump")
     mode.add_argument("--fresh", action="store_true")
     mode.add_argument("--full", action="store_true")
     commands.add_parser("apply", help="review, apply and verify")
@@ -92,6 +103,10 @@ def arguments(argv):
         if args.exclude and not args.filter_group:
             peers.error("--exclude requires --group")
         if args.action:
+            if args.save_as and not args.file:
+                peer_set.error("--save-as requires --file before set")
+            if args.file and not (args.check or args.save_as):
+                peer_set.error("offline changes require --check or --save-as")
             changes = (args.ip, args.name, args.group, args.login_expiration, args.addresses)
             if any(v is not None and not v.strip() for v in changes):
                 peer_set.error("empty setting")
@@ -252,6 +267,10 @@ def config_path():
     return Path(os.getenv("NB_CONFIG_DIR") or base / "netbird-ansible")
 
 
+def state_path():
+    return Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state") / "netbird-ansible"
+
+
 def dispatch(argv):
     from netbird_inventory import inventory
     args = arguments(argv)
@@ -265,6 +284,9 @@ def dispatch(argv):
                 return collect("dns-list" if args.distribution else "dns-access")
             return collect("dns")
         return display(args, online)
+    if getattr(args, "file", None) is not None:
+        from netbird_offline import simulate
+        return simulate(args, config_path(), state_path())
     if args.command == "logout":
         ring = auth.available()
         if ring is None:
@@ -294,8 +316,7 @@ def dispatch(argv):
         if args.command not in ("plan", "apply", "bulk-peers") and not peer_write:
             return inventory(args)
     config = config_path()
-    state = Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state") / "netbird-ansible"
-    store = Store(config, state)
+    store = Store(config, state_path())
     with (store.state / "lock").open("a") as lock:
         if os.name == "nt":
             import msvcrt
