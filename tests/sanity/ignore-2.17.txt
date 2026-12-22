@@ -1,0 +1,1 @@
+tools/nb-toolkit/bin/nb-toolkit shebang # Standalone CLI uses the Python 3 command on system-wide installations.

@@ -20,6 +20,7 @@ documentation: https://github.com/netbirdio/ansible-netbird
 homepage: https://netbird.io
 issues: https://github.com/netbirdio/ansible-netbird/issues
 build_ignore:
+  - 'tools/nb-toolkit'
   - '*.tar.gz'
   - '.git'
   - '.github'

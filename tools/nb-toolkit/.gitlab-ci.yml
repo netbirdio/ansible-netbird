@@ -1,0 +1,23 @@
+image: python:3.12-slim
+offline:
+  script:
+    - if [ ! -f bin/nb-toolkit ]; then cd tools/nb-toolkit; fi
+    - pip install ansible-core
+    - PYTHONPATH=lib python3 -B -m unittest discover -s tests
+    - bin/nb-toolkit --version
+    - bin/nb-toolkit dns --file examples/snapshot.json --trace app.example.test
+    - export NB_CONFIG_DIR="$(mktemp -d)" XDG_STATE_HOME="$(mktemp -d)"
+    - bin/nb-toolkit edit group Readers
+    - bin/nb-toolkit history --json
+    - export HOME="$(mktemp -d)"
+    - python3 -B install.py
+    - $HOME/.local/bin/nb_login --help
+    - $HOME/.local/bin/nb_logout --help
+    - $HOME/.local/bin/nb_login --status
+    - $HOME/.local/bin/nb_dns --file examples/snapshot.json --list --access --group Readers | grep -F 'tcp 443  Web/HTTPS'
+    - $HOME/.local/bin/nb_dns --file examples/snapshot.json --list --distribution
+    - $HOME/.local/bin/nb_dns --file examples/snapshot.json --trace app.example.test
+    - python3 -B install.py --uninstall
+    - test ! -L "$HOME/.local/bin/nb-toolkit"
+    - test ! -L "$HOME/.local/bin/nb_login"
+    - test ! -L "$HOME/.local/bin/nb_logout"
