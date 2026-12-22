@@ -36,8 +36,9 @@ def playbook(name, options, log):
             command = ["ansible-playbook", "-i", "localhost,", "-c", "local",
                        "community.ansible_netbird." + name, "-e", "@" + str(vault),
                        "--vault-password-file", f"/proc/self/fd/{key.fileno()}"]
+            # Older Ansible releases interpret an empty log path as the cwd.
             result = subprocess.run(command, pass_fds=(key.fileno(),), stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, env=dict(os.environ, ANSIBLE_LOG_PATH=""), check=False)
+                                    stderr=subprocess.STDOUT, env=dict(os.environ, ANSIBLE_LOG_PATH=os.devnull), check=False)
         log.write_bytes(result.stdout.replace(token.encode(), b"[redacted]"))
         return result.returncode
 

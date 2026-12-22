@@ -180,7 +180,10 @@ class Authentication(unittest.TestCase):
             return run(command, check=check, **kwargs)
 
         log = self.root / "log"
-        with patch("subprocess.run", side_effect=local_only):
+        external_log = self.root / "external.log"
+        with patch("subprocess.run", side_effect=local_only), \
+                patch.dict(os.environ, ANSIBLE_LOG_PATH=str(external_log)):
             rc = playbook("synthetic", {}, log)
             self.assertEqual(rc, 0, log.read_text())
             self.assertNotIn("synthetic-token", log.read_text())
+        self.assertFalse(external_log.exists())
