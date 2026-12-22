@@ -20,7 +20,7 @@ class Bulk(unittest.TestCase):
         root = Path(stack.enter_context(TemporaryDirectory())).resolve()
         self.versions = root / "netbird-ansible" / "versions"
         stack.enter_context(patch.dict(os.environ, XDG_STATE_HOME=str(root),
-                                     NB_CONFIG_DIR=str(root / "config")))
+                                       NB_CONFIG_DIR=str(root / "config")))
         self.output = stack.enter_context(redirect_stdout(StringIO()))
         stack.enter_context(redirect_stderr(StringIO()))
         stack.enter_context(patch.object(auth, "current", auth.Credentials("https://example.test", "synthetic")))
@@ -45,7 +45,7 @@ class Bulk(unittest.TestCase):
                 "groups": list(self.groups.values())}[kind]
 
     def request(self, req, timeout):
-        _, _, kind, key = req.selector.split("/")
+        _empty, _prefix, kind, key = req.selector.split("/")
         item = getattr(self, kind)[key]
         if req.get_method() == "PUT":
             self.writes.append(key)

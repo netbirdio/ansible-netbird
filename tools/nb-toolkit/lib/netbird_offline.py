@@ -16,7 +16,7 @@ class Snapshot:
         self.path = path
         self.doc = json.loads(path.read_bytes())
         version = self.doc.get("schema_version") if isinstance(self.doc, dict) else None
-        if (type(version) is not int or version != 1
+        if (not isinstance(version, int) or isinstance(version, bool) or version != 1
                 or self.doc.get("complete") is not True or self.doc.get("errors") != []
                 or not isinstance(self.doc.get("data"), dict)):
             raise ValueError("Expected a complete schema 1 dump without errors")

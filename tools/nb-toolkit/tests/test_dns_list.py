@@ -82,7 +82,8 @@ class AccessListing(unittest.TestCase):
         self.data = dict(
             groups=[dict(id="a", name="Readers"), dict(id="b", name="Admins")],
             peers=[dict(name="client", groups=["a", {"id": "b"}]), dict(name="reader-only", groups=["a"])],
-            dns_zones=[self.zone], networks=[self.network], policies=[self.policy,
+            dns_zones=[self.zone], networks=[self.network], policies=[
+                self.policy,
                 dict(name="Maintenance", enabled=True, rules=[
                     dict(self.rule, name="All", sources=["b"], destinations=["ops"], protocol="all", ports=[])])])
 

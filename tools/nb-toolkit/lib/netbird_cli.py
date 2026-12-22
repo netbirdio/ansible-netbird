@@ -32,6 +32,7 @@ def arguments(argv):
     doctor = commands.add_parser("doctor", help="check controller and local paths")
     doctor.add_argument("--online", action="store_true", help="also check API group access")
     peers = commands.add_parser("peers", help="list, inspect or change peers", allow_abbrev=False)
+
     def offline(command):
         command.add_argument("--file", type=Path, help="read a complete offline JSON dump")
 

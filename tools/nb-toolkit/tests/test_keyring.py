@@ -49,7 +49,7 @@ assert ring.read()[1] == b'new'
 time.sleep(2)
 assert ring.read() is None
 """
-        result = subprocess.run([sys.executable, "-B", "-c", code])
+        result = subprocess.run([sys.executable, "-B", "-c", code], check=False)
         if result.returncode == 77:
             self.skipTest("Isolated kernel keyrings unavailable")
         self.assertEqual(result.returncode, 0)

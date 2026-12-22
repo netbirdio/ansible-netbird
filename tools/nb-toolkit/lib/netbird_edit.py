@@ -16,7 +16,7 @@ CHILDREN = {"resource": ("network", "resources"), "record": ("zone", "records"),
 def edit(snapshot, operations):
     if not isinstance(operations, list) or not operations:
         raise ValueError("Expected a nonempty list of edits")
-    _, paths = sections(snapshot)
+    paths = sections(snapshot)[1]
     docs = {}
 
     def rows(kind):
@@ -50,7 +50,7 @@ def edit(snapshot, operations):
         selector = op.get("match", {})
         if not isinstance(selector, dict) or (selector and kind != "record"):
             raise ValueError("Use match only for DNS records")
-        if (type(remove) is not bool or not isinstance(data, dict) or
+        if (not isinstance(remove, bool) or not isinstance(data, dict) or
                 {"name", "state", "id"} & (data.keys() | selector.keys())):
             raise ValueError("Invalid edit fields")
         if "from_zone" in op:

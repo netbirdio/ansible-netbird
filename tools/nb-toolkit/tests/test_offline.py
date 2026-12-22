@@ -25,7 +25,7 @@ class Offline(unittest.TestCase):
         self.doc = json.loads(self.original)
         self.data = self.doc["data"]
         stack.enter_context(patch.dict(os.environ, NB_CONFIG_DIR=str(self.config),
-                                      XDG_STATE_HOME=str(self.root / "state")))
+                                       XDG_STATE_HOME=str(self.root / "state")))
         for method in ("netbird_auth.authenticate", "netbird_deploy.playbook", "netbird_inventory.object_request",
                        "netbird_inventory.fetch", "netbird_bulk.fetch", "netbird_live.build_opener",
                        "netbird_snapshot.build_opener", "builtins.input"):

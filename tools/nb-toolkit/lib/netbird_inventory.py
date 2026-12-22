@@ -41,7 +41,7 @@ def audit(data):
             protocol = rule.get("protocol")
             any_group = any("All" in names(rule.get(k)).split(", ") for k in ("sources", "destinations"))
             if any_group or protocol == "all" or (protocol in ("tcp", "udp") and
-                                                 not rule.get("ports") and not rule.get("port_ranges")):
+                                                  not rule.get("ports") and not rule.get("port_ranges")):
                 print("Review broad access", policy["name"], rule["name"])
     peers = data.get("peers") or []
     for ip, count in Counter(p.get("ip") for p in peers).items():

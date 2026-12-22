@@ -32,7 +32,7 @@ class Authentication(unittest.TestCase):
     def create(self):
         with patch("builtins.input", return_value="https://management.example.test"), \
                 patch("netbird_auth.hidden", side_effect=["private-token", "synthetic-password",
-                                                        "synthetic-password"]):
+                                                          "synthetic-password"]):
             dispatch(["login", "--setup"])
 
     def test_vault(self):
@@ -175,9 +175,9 @@ class Authentication(unittest.TestCase):
 """)
         run = subprocess.run
 
-        def local_only(command, **kwargs):
+        def local_only(command, check=False, **kwargs):
             command[command.index("community.ansible_netbird.synthetic")] = str(fixture)
-            return run(command, **kwargs)
+            return run(command, check=check, **kwargs)
 
         log = self.root / "log"
         with patch("subprocess.run", side_effect=local_only):

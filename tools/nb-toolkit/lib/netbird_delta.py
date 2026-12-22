@@ -57,7 +57,7 @@ def live_children(exported, rows, fields, wanted=(), section=None):
             elif field in row:
                 value = row[field]
                 if field in ("sources", "destinations", "groups") and isinstance(value, list):
-                    names, _ = group_lookup()
+                    names = group_lookup()[0]
                     value = references(value, names, target.get(field))
                 entry[field] = value
         result.append(entry)

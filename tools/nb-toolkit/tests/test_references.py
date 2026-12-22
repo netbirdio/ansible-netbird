@@ -45,7 +45,7 @@ class References(unittest.TestCase):
         key = "netbird_policies"
         wanted = [dict(name="Office", rules=[dict(name="Allow", sources=["g"], destinations=["Team"])])]
         raw = [dict(name="Office", rules=[dict(name="Allow", sources=[dict(id="g", name="Team")],
-                                             destinations=["g"])])]
+                                               destinations=["g"])])]
         data = dict(groups=GROUPS, policies=raw)
         actual = read_sections({key: wanted}, lambda path: copy.deepcopy(data[path]))
         self.assertEqual(actual[key], wanted)
@@ -210,7 +210,7 @@ class Dependencies(unittest.TestCase):
     def preview(self):
         with patch("netbird_deploy.observe", return_value=("export", self.live)), \
                 patch.object(auth, "current", auth.Credentials("https://example.test", "synthetic")):
-            result, delta, _ = plan(None, {"an.yml": json.dumps(self.wanted)})
+            result, delta, _observed = plan(None, {"an.yml": json.dumps(self.wanted)})
         return result, delta["agent_network.yml"]
 
     def test_only_required_dependencies(self):
@@ -277,7 +277,10 @@ class Recovery(unittest.TestCase):
 
 
 class RulePermissions(unittest.TestCase):
-    def compare(self, names, live_permissions, desired_permissions, groups=GROUPS):
+    def compare(self, names, live_permissions, desired_permissions, groups=None):
+        if groups is None:
+            groups = GROUPS
+
         def policy(source, permissions):
             rules = []
             for name, grants in zip(names, permissions):
@@ -324,7 +327,7 @@ class RulePermissions(unittest.TestCase):
     def test_identical_export_still_checks_live_grants(self):
         section = "netbird_policies"
         wanted = [dict(name="Office", rules=[dict(name="SSH", protocol="netbird-ssh",
-                                                 authorized_groups={"Team": ["reader"]})])]
+                                                  authorized_groups={"Team": ["reader"]})])]
         data = dict(groups=GROUPS, policies=[dict(name="Office", rules=[
             dict(name="SSH", protocol="netbird-ssh", authorized_groups={"g": ["writer"]})])])
         with patch("netbird_delta.api_list", side_effect=data.__getitem__):

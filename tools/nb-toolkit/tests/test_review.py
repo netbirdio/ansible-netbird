@@ -39,13 +39,13 @@ class ReviewTests(unittest.TestCase):
             item = dict(domain="app.example.test", state="absent")
             current = dict(domain=item["domain"], name="Portal")
             with patch("netbird_deploy.observe", return_value=("export", {section: [current]})):
-                review, delta, _ = plan(self.store, {"other.yml": json.dumps({section: [item]})})
+                review, delta, _observed = plan(self.store, {"other.yml": json.dumps({section: [item]})})
             change, = review["changes"]
             self.assertEqual((change["action"], change["name"], change["before"]),
                              ("remove", item["domain"], current))
             self.assertEqual(delta["services.yml"][section], [item])
-        _, labels = difference("netbird_dns_zones", [dict(name="Office", domain="new.test")],
-                               [dict(name="Office", domain="old.test")])
+        _changes, labels = difference("netbird_dns_zones", [dict(name="Office", domain="new.test")],
+                                      [dict(name="Office", domain="old.test")])
         self.assertEqual(labels, ["update Office (domain)"])
 
     def test_group_only_apply_layout(self):
@@ -132,6 +132,7 @@ class ReviewTests(unittest.TestCase):
                     destination_resource=dict(name="Site", type="host"), authorized_groups={"Team": ["user"]})
         desired = {"netbird_networks": [dict(name="Office", routers=[dict(peer="Gateway")])],
                    "netbird_policies": [dict(name="Access", source_posture_checks=["Managed"], rules=[rule])]}
+
         def read():
             return read_sections(desired, lambda path: copy.deepcopy(data[path]))
         current = read()
@@ -151,7 +152,7 @@ class ReviewTests(unittest.TestCase):
         responses = {"groups": [], "agent-network/settings": {"redact_pii": False}}
         live = read_sections(desired, responses.__getitem__)
         with patch("netbird_deploy.observe", return_value=("api", live)):
-            review, delta, _ = plan(self.store, {"config.yml": json.dumps(desired)})
+            review, delta, _observed = plan(self.store, {"config.yml": json.dumps(desired)})
         self.assertEqual(review["count"], 1)
         self.assertNotIn("agent_network.yml", delta)
         responses["agent-network/settings"] = None

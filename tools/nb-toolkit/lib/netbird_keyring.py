@@ -33,7 +33,7 @@ class SessionRing:
         self.ring = self.lib.keyctl_get_keyring_ID(SESSION, 0)
         if self.ring == self.lib.keyctl_get_keyring_ID(USER_SESSION, 0):
             raise OSError("Shared user keyring")
-        kind, owner, _, perms, name = self.describe(self.ring)
+        kind, owner, _group, perms, name = self.describe(self.ring)
         if (kind != "keyring" or name != "_ses" or int(owner) != os.getuid()
                 or int(perms, 16) & 0x00FCFFFF):
             raise OSError("Expected a private anonymous session keyring")
@@ -65,7 +65,7 @@ class SessionRing:
         size = self.lib.keyctl_read(self.ring, ids, self.c.sizeof(ids))
         if size > self.c.sizeof(ids) or key not in ids[:size // self.c.sizeof(self.c.c_int)]:
             raise OSError("Credential outside session keyring")
-        _, owner, _, perms, _ = self.describe(key)
+        _kind, owner, _group, perms, _name = self.describe(key)
         if int(owner) != os.getuid() or int(perms, 16) != PERMISSIONS:
             raise OSError("Unexpected credential permissions")
         return key

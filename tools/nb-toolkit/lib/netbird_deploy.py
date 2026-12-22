@@ -37,7 +37,7 @@ def playbook(name, options, log):
                        "community.ansible_netbird." + name, "-e", "@" + str(vault),
                        "--vault-password-file", f"/proc/self/fd/{key.fileno()}"]
             result = subprocess.run(command, pass_fds=(key.fileno(),), stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, env=dict(os.environ, ANSIBLE_LOG_PATH=""))
+                                    stderr=subprocess.STDOUT, env=dict(os.environ, ANSIBLE_LOG_PATH=""), check=False)
         log.write_bytes(result.stdout.replace(token.encode(), b"[redacted]"))
         return result.returncode
 

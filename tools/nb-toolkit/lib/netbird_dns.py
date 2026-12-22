@@ -85,6 +85,7 @@ def inventory(doc):
             add("peer", qualify(label, suffix), peer, detail, peer.get("groups"))
         for alias in peer.get("extra_dns_labels") or []:
             add("alias", qualify(alias, suffix), peer, detail, peer.get("groups"))
+
     def grants(target, memberships):
         for policy in data.get("policies") or []:
             if not policy.get("enabled"):
@@ -137,7 +138,7 @@ def inventory(doc):
             if resource.get("type") == "domain" and resource.get("address"):
                 add("resource", resource["address"], resource, network["name"], resource.get("groups"))
                 rows[-1]["paths"] = [dict(kind="domain", target=network["name"] + "/" + resource["name"],
-                                         router_enabled=active, grants=list(grants(resource, set(rows[-1]["groups"]))))]
+                                          router_enabled=active, grants=list(grants(resource, set(rows[-1]["groups"]))))]
 
     for zone in data.get("dns_zones") or []:
         domain = zone["domain"]
@@ -223,7 +224,7 @@ def access_catalogue(doc, args):
         memberships = set(names(peer.get("groups")))
     if data.get("policies") is None:
         doc["errors"].append(dict(endpoint="policies", error="Missing policies"))
-    rows, _ = inventory(doc)
+    rows = inventory(doc)[0]
     targets = defaultdict(list)
     aliases = defaultdict(set)
     addresses = defaultdict(set)
@@ -248,7 +249,7 @@ def access_catalogue(doc, args):
             yield from targets.get(name, [])
             if name not in aliases:
                 return
-            name = next(iter(aliases[name]))
+            name, = aliases[name]
 
     result = {}
     unresolved = {}
@@ -345,7 +346,7 @@ def display(args, collect=None):
         except ValueError:
             raise ValueError("Missing or invalid NetBird snapshot") from None
         version = doc.get("schema_version") if isinstance(doc, dict) else None
-        if type(version) is not int or version != 1:
+        if not isinstance(version, int) or isinstance(version, bool) or version != 1:
             raise ValueError("Expected snapshot schema version 1")
     if doc.get("simulated"):
         print("Simulated snapshot", file=sys.stderr)

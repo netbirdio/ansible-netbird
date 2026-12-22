@@ -16,7 +16,6 @@ def collect(mode="full"):
     data = {}
     started = datetime.now(timezone.utc).isoformat()
 
-
     def fetch(path, expected=list):
         request = Request(server + "/api/" + path, headers={
             "Authorization": "Token " + auth.current.token,
@@ -42,7 +41,6 @@ def collect(mode="full"):
         errors.append({"endpoint": path, "error": reason})
         print(f"{path}: {reason}", file=sys.stderr)
         return None
-
 
     for endpoint in ("accounts", "groups", "policies", "networks", "peers", "users",
                      "setup-keys", "routes", "dns/settings", "dns/nameservers",

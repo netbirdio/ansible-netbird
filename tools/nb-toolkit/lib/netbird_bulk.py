@@ -70,7 +70,7 @@ def plan(args, offline=None):
         pid = peer["id"]
         before = peer_body(peer)
         if offline and args.id:
-            after, _ = desired_peer(args, peer, offline)
+            after = desired_peer(args, peer, offline)[0]
             if args.ip:
                 bounds(args.ip + ".." + args.ip, source.get("settings", {}).get("network_range"))
         else:
@@ -170,8 +170,9 @@ def restore_bulk(args, store, saved):
         raise ValueError("--write is YAML only. Use --live to review a peer reversal.")
     row = json.loads((store.versions / args.id / "history.json").read_bytes())
     attempted = saved["steps"][:row.get("attempted", 0)]
-    reverse = dict(saved, kept={}, allocation=None, steps=[dict(step, before=step["after"], after=step["before"])
-                                 for step in reversed(attempted)])
+    reverse = dict(saved, kept={}, allocation=None, steps=[
+        dict(step, before=step["after"], after=step["before"]) for step in reversed(attempted)
+    ])
     if not args.live:
         print("Offline reversal preview for attempted writes. Live state is unchecked.")
         show(reverse)

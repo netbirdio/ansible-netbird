@@ -25,7 +25,7 @@ class PeerTests(unittest.TestCase):
         self.addCleanup(contexts.close)
         root = Path(contexts.enter_context(TemporaryDirectory())).resolve()
         contexts.enter_context(patch.dict(os.environ, XDG_STATE_HOME=str(root),
-                                         NB_CONFIG_DIR=str(root / "config")))
+                                          NB_CONFIG_DIR=str(root / "config")))
         self.output = StringIO()
         contexts.enter_context(redirect_stdout(self.output))
         contexts.enter_context(redirect_stderr(StringIO()))
@@ -33,8 +33,8 @@ class PeerTests(unittest.TestCase):
             url="https://example.test", token="synthetic")))
         contexts.enter_context(patch.object(inv.auth, "authenticate"))
         contexts.enter_context(patch.object(inv, "build_opener")).return_value.open.side_effect = self.api
-        self.fetch = contexts.enter_context(patch.object(inv, "fetch", side_effect=lambda kind:
-            [self.group] if kind == "groups" else [self.peer]))
+        self.fetch = contexts.enter_context(patch.object(
+            inv, "fetch", side_effect=lambda kind: [self.group] if kind == "groups" else [self.peer]))
         self.approve = contexts.enter_context(patch("builtins.input", return_value="APPLY"))
 
     def api(self, req, timeout):
